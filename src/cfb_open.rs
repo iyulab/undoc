@@ -1,5 +1,6 @@
-//! Opening a compound file the way readers in the wild do: with a file-allocation table that lists
-//! more sectors than the file holds.
+//! Opening a compound file: with the tolerance readers in the wild have for a file-allocation
+//! table that lists more sectors than the file holds, and without taking a file's word for how
+//! long that table is.
 //!
 //! The last sector of the FAT is always whole, so for a file whose sector count is not a multiple
 //! of the FAT's capacity the table has entries for sectors past the end of the file. Nothing
@@ -11,12 +12,22 @@
 //! sectors)`), so those are padded with the missing sectors first -- only when every entry past the
 //! end of the file is that `ENDOFCHAIN` filler and no entry inside the file, and none of the
 //! header's start sectors, points past the end of it; a file that does is truncated and stays an
-//! error.
+//! error. Only the table's last sector can reach past the end, so a table that claims a whole
+//! further sector is not padded for either.
 //!
-//! TODO: remove this module once the `cfb` crate opens such a file itself.
+//! The header and the DIFAT sectors list the sectors of the table, each once ([MS-CFB] 2.5). The
+//! `cfb` crate reads one sector for every entry of that list before it checks the entries against
+//! each other, so a list that repeats a sector makes it hold up to 127 times the file (1023 times
+//! with 4 KiB sectors). [`open_reader`] refuses a list longer than the file before the crate sees
+//! it.
+//!
+//! TODO: remove the padding once the `cfb` crate opens such a file itself.
+//! TODO(upstream: https://github.com/mdsteele/rust-cfb/issues/98): remove the list check once the
+//! crate bounds the table by the file.
 
 use std::borrow::Cow;
-use std::io::{self, Cursor};
+use std::collections::HashSet;
+use std::io::{self, Cursor, Read, Seek, SeekFrom};
 
 /// A compound file over bytes that may have been padded to the FAT's length.
 pub(crate) type Container<'a> = cfb::CompoundFile<Cursor<Cow<'a, [u8]>>>;
@@ -26,20 +37,90 @@ pub(crate) type Container<'a> = cfb::CompoundFile<Cursor<Cow<'a, [u8]>>>;
 const MAX_REGULAR_SECTOR: u32 = 0xFFFF_FFFA;
 /// The value a FAT entry has for the last sector of a chain.
 const ENDOFCHAIN: u32 = 0xFFFF_FFFE;
-#[cfg(test)]
-const FREESECT: u32 = 0xFFFF_FFFF;
 /// The header's DIFAT holds the first 109 FAT sector ids.
 const HEADER_DIFAT: usize = 109;
+/// The value of a DIFAT entry, or of a FAT entry, that names nothing.
+const FREESECT: u32 = 0xFFFF_FFFF;
+/// The bytes a compound file begins with.
+const SIGNATURE: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
 
 /// Open the compound file in `data`.
 pub(crate) fn open(data: &[u8]) -> io::Result<Container<'_>> {
-    match cfb::CompoundFile::open(Cursor::new(Cow::Borrowed(data))) {
+    match open_reader(Cursor::new(Cow::Borrowed(data))) {
         Ok(container) => Ok(container),
         Err(error) => match padded(data) {
-            Some(bytes) => cfb::CompoundFile::open(Cursor::new(Cow::Owned(bytes))),
+            Some(bytes) => open_reader(Cursor::new(Cow::Owned(bytes))),
             None => Err(error),
         },
     }
+}
+
+/// [`cfb::CompoundFile::open`], once the file's list of FAT sectors has been found to be no longer
+/// than the file.
+pub(crate) fn open_reader<R: Read + Seek>(mut reader: R) -> io::Result<cfb::CompoundFile<R>> {
+    check_fat_sector_list(&mut reader)?;
+    cfb::CompoundFile::open(reader)
+}
+
+/// Refuse a compound file whose header and DIFAT sectors list more FAT sectors than the file has.
+///
+/// The list is gathered and trimmed as the `cfb` crate gathers and trims it, so that what is
+/// counted is what the crate would read. Anything else wrong with the file is left for the crate
+/// to report. The list may exceed the file by the header's 109 slots, which a small file with a
+/// carelessly filled header can do and which costs at most that many sectors.
+fn check_fat_sector_list<R: Read + Seek>(reader: &mut R) -> io::Result<()> {
+    let length = reader.seek(SeekFrom::End(0))?;
+    let mut header = [0u8; 512];
+    if length < header.len() as u64 {
+        return Ok(());
+    }
+    reader.seek(SeekFrom::Start(0))?;
+    reader.read_exact(&mut header)?;
+    let sector_len: usize = match u16::from_le_bytes([header[30], header[31]]) {
+        9 => 512,
+        12 => 4096,
+        _ => return Ok(()),
+    };
+    if header[..8] != SIGNATURE {
+        return Ok(());
+    }
+    // The header takes the first sector's length; the last sector may be cut short.
+    let sectors = length.div_ceil(sector_len as u64).saturating_sub(1);
+    let word = |at: usize| u32_at(&header, at).unwrap_or(FREESECT);
+
+    let mut listed: Vec<u32> = (0..HEADER_DIFAT).map(|slot| word(76 + slot * 4)).collect();
+    let mut seen = HashSet::new();
+    let mut next = word(68);
+    let mut sector = vec![0u8; sector_len];
+    // A chain that leaves the file or returns to itself is the crate's error to report; it stops
+    // there before reading any FAT sector.
+    while next <= MAX_REGULAR_SECTOR && u64::from(next) < sectors && seen.insert(next) {
+        reader.seek(SeekFrom::Start((u64::from(next) + 1) * sector_len as u64))?;
+        if reader.read_exact(&mut sector).is_err() {
+            return Ok(());
+        }
+        let entries = sector_len / 4 - 1;
+        listed.extend((0..entries).filter_map(|entry| u32_at(&sector, entry * 4)));
+        next = u32_at(&sector, entries * 4).unwrap_or(FREESECT);
+    }
+    // Some writers fill a DIFAT sector with zeros where `FREESECT` belongs.
+    let declared = word(44) as usize;
+    while listed.len() > HEADER_DIFAT && listed.len() > declared && listed.last() == Some(&0) {
+        listed.pop();
+    }
+    while listed.last() == Some(&FREESECT) {
+        listed.pop();
+    }
+    if listed.len() as u64 > sectors + HEADER_DIFAT as u64 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "Malformed DIFAT (it lists {} FAT sectors, but the file has only {sectors} sectors)",
+                listed.len()
+            ),
+        ));
+    }
+    Ok(())
 }
 
 fn u32_at(data: &[u8], at: usize) -> Option<u32> {
@@ -61,7 +142,9 @@ fn padded(data: &[u8]) -> Option<Vec<u8>> {
     let present = data.len().checked_sub(sector)? / sector;
     let entries = sector / 4;
     let listed = fat_sectors * entries;
-    if listed <= present {
+    // Only the table's last sector can reach past the end. A table with a whole further sector is
+    // not one a writer produced, and padding for it would let a small file ask for a large one.
+    if listed <= present || fat_sectors > present.div_ceil(entries) {
         return None;
     }
     // Nothing in the file may point past its end: not the header's start sectors (directory,
@@ -158,6 +241,23 @@ mod tests {
         // Cut into the sectors the FAT marks as used: a truncated file, not a short one.
         let cut = &whole[..512 * used];
         assert!(open(cut).is_err());
+    }
+
+    #[test]
+    fn a_difat_sector_filled_with_zeros_is_still_opened() {
+        let (mut data, _) = small_file();
+        // A DIFAT sector the file does not need, filled with zeros instead of `FREESECT`.
+        let added = (data.len() / 512 - 1) as u32;
+        data.extend([0u8; 508]);
+        data.extend(ENDOFCHAIN.to_le_bytes());
+        data[68..72].copy_from_slice(&added.to_le_bytes());
+        data[72..76].copy_from_slice(&1u32.to_le_bytes());
+        assert!(
+            cfb::CompoundFile::open(Cursor::new(&data[..])).is_ok(),
+            "the cfb crate refuses it, so this proves nothing"
+        );
+        let mut container = open(&data).expect("the zeros are filler, not 127 more FAT sectors");
+        assert_eq!(read_data(&mut container), b"hello compound file");
     }
 
     #[test]

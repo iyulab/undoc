@@ -12,6 +12,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The `async` feature.** It turned on a Tokio dependency and nothing else: the crate has no
   asynchronous API. A manifest that names the feature has to drop it.
 
+### Fixed
+
+- **A small file could make opening a `.doc`, `.xls` or `.ppt` hold hundreds of times its size.** The
+  header of a compound file lists the sectors of its allocation table, each once (MS-CFB 2.5); a file
+  that repeated one thousands of times had that sector read once for every entry before it was
+  refused -- 34 KB of input held 12 MB, and the ratio grows with the file. A file that claimed a table
+  longer than itself was padded out to that length before being tried: 1 KB held 7 MB, and up to
+  hundreds of megabytes with 4 KiB sectors. Both are now refused before anything is read or padded
+  for them. Files whose table reaches past the end only in its last sector still open.
+
 ## [0.29.0] - 2026-11-26
 
 ### Added

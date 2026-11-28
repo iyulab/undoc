@@ -214,7 +214,7 @@ fn classify_container_magic<R: Read + Seek>(reader: &mut R) -> Result<Option<For
 fn classify_cfb_container<R: Read + Seek>(reader: &mut R) -> Result<FormatType> {
     // A file whose FAT lists more sectors than it holds is not one the `cfb` crate opens as it
     // is; its bytes are read for the tolerant opening only once it has refused the reader.
-    match cfb::CompoundFile::open(&mut *reader) {
+    match crate::cfb_open::open_reader(&mut *reader) {
         Ok(container) => classify_opened_container(&container),
         Err(_) => {
             let mut bytes = Vec::new();
