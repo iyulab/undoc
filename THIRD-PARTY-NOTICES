@@ -29,7 +29,7 @@ Rust crates
 
 The native libraries, command-line tools and WebAssembly packages built from this
 repository link the crates below, for the targets they are published for.
-Generated from the Cargo.lock with SHA-256 384d9513ca0a3dad943623c4bd28e8ad288a7974909984d5e2f0d2e75a167968.
+Generated from the Cargo.lock with SHA-256 6a4990c9c6194bb10d52cd4694764d55a6fe6f124b5d8dad2aea21bf523361a0.
 
 ------------------------------------------------------------------------
 Apache License 2.0 (Apache-2.0)
@@ -3643,10 +3643,10 @@ SOFTWARE.
 MIT License (MIT)
 
 Used by:
-  undoc 0.29.0
-  undoc 0.29.0
-  undoc 0.29.0
-  undoc-cli 0.29.0
+  undoc 0.30.0
+  undoc 0.30.0
+  undoc 0.30.0
+  undoc-cli 0.30.0
 
 MIT License
 
@@ -3704,7 +3704,7 @@ SOFTWARE.
 MIT License (MIT)
 
 Used by:
-  undoc-wasm 0.29.0
+  undoc-wasm 0.30.0
   windows-link 0.2.1
   windows-sys 0.61.2
 
