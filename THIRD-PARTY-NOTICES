@@ -29,7 +29,7 @@ Rust crates
 
 The native libraries, command-line tools and WebAssembly packages built from this
 repository link the crates below, for the targets they are published for.
-Generated from the Cargo.lock with SHA-256 00b9acd81e9391dd1a401b747dc4fe782cba421ba185a75a258bd7860d4536ff.
+Generated from the Cargo.lock with SHA-256 384d9513ca0a3dad943623c4bd28e8ad288a7974909984d5e2f0d2e75a167968.
 
 ------------------------------------------------------------------------
 Apache License 2.0 (Apache-2.0)
@@ -3451,7 +3451,7 @@ DEALINGS IN THE SOFTWARE.
 MIT License (MIT)
 
 Used by:
-  self_update 1.3.3
+  self_update 1.3.4
 
 MIT License
 
