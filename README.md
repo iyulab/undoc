@@ -303,7 +303,7 @@ undoc markdown document.docx --lossless -o output.md
 |--------|-------------|---------|
 | `-o, --output` | Output file path | stdout |
 | `-f, --frontmatter` | Include YAML frontmatter | false |
-| `--table-mode` | Table rendering: `markdown`, `html` | markdown |
+| `--table-mode` | Table rendering: `markdown`, `html`, `repeat` | markdown |
 | `--cleanup` | Text cleanup: `minimal`, `standard`, `aggressive` | none |
 | `--max-heading` | Maximum heading level (1-6) | 4 |
 | `--section-markers` | Insert `<!-- slide/sheet N: Name -->` markers (PPTX/XLSX) | false |
