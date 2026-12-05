@@ -510,6 +510,13 @@ let lossless = RenderOptions::lossless();
 let markdown = render::to_markdown(&doc, &lossless)?;
 ```
 
+A table with merged cells has three renderings. `TableFallback::Markdown` (the default) puts a
+merged cell's content in its first cell and leaves the cells it spans empty; `TableFallback::Html`
+writes an HTML table with `rowspan` and `colspan`; `TableFallback::Repeat` writes a Markdown table
+with the merged cell's content in every cell it spans, so each row reads on its own -- for search
+indexes and retrieval chunks that take a row at a time. Tables without merges render the same
+either way.
+
 ### Working with Document Structure
 
 ```rust

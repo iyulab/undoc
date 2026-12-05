@@ -217,7 +217,7 @@ Every property reaches the native library and defaults to the library's own valu
 - `ParagraphSpacing` - A blank line after each paragraph (default on)
 - `Refine` - The lossless shape-refinement pass
 - `ImagePathPrefix`, `IncludeImages` - Image references
-- `TableFallback` - `Markdown` (merges flattened) or `Html` (rowspan/colspan kept)
+- `TableFallback` - `Markdown` (merges flattened), `Html` (rowspan/colspan kept) or `Repeat` (a merged cell's text in every cell it spans)
 - `MaxHeadingLevel` - 1-6 (default 4)
 - `PreserveLineBreaks`, `IncludeEmptyParagraphs`, `ListMarker`
 - `Cleanup` - a `CleanupPreset`, or `null` for none (default)

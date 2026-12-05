@@ -17,6 +17,14 @@ pub enum TableFallback {
     /// Keeps `colspan`/`rowspan` rather than flattening them, at the cost of emitting
     /// HTML into the Markdown. Tables without merges still render as pipe tables.
     Html,
+    /// Use Markdown pipe tables in which a merged cell's content is written into every
+    /// position it covers, across rows and columns.
+    ///
+    /// Each row then stands on its own -- a row under a vertical merge still names its
+    /// group -- at the cost of the merge itself, which reads as repeated values. This is how
+    /// `pandas.read_html` reads a spanning cell. Tables without merges render as with
+    /// [`Self::Markdown`].
+    Repeat,
 }
 
 /// Cleanup preset for LLM training data preparation.

@@ -134,7 +134,7 @@ char* undoc_to_markdown(const UndocDocument* doc, int flags);
  * NULL (the defaults) or a JSON object whose fields are all optional:
  *
  *   { "image_path_prefix": string, "include_images": bool,
- *     "table_fallback": "markdown" | "html", "max_heading_level": number (1-6),
+ *     "table_fallback": "markdown" | "html" | "repeat", "max_heading_level": number (1-6),
  *     "include_frontmatter": bool, "preserve_line_breaks": bool,
  *     "include_empty_paragraphs": bool, "list_marker": string (one character),
  *     "paragraph_spacing": bool, "escape_special_chars": bool,

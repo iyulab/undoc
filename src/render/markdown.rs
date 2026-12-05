@@ -1413,8 +1413,18 @@ fn render_table_without_nested(
     if col_count == 0 {
         return String::new();
     }
+    // `Repeat` writes a merged cell into each column it covers; the alignments still come
+    // from where the cells start.
+    let filled;
+    let written = match options.table_fallback {
+        super::TableFallback::Repeat => {
+            filled = super::grid::lay_out_filled(table);
+            &filled
+        }
+        _ => &grid,
+    };
 
-    for (i, slots) in grid.iter().enumerate() {
+    for (i, slots) in written.iter().enumerate() {
         output.push('|');
 
         // The first row is always rendered as a header row in markdown,
@@ -2799,6 +2809,97 @@ mod tests {
             cells,
             ..Row::default()
         }
+    }
+
+    fn spanned(text: &str, row_span: u32, col_span: u32) -> Cell {
+        Cell {
+            row_span,
+            col_span,
+            ..Cell::with_text(text)
+        }
+    }
+
+    fn table_of(rows: Vec<Vec<Cell>>) -> Table {
+        let mut table = Table::new();
+        for cells in rows {
+            table.add_row(row_of(cells));
+        }
+        table
+    }
+
+    fn repeated(table: &Table) -> Vec<String> {
+        let options =
+            RenderOptions::new().with_table_fallback(crate::render::TableFallback::Repeat);
+        render_table(table, &options, &empty_resource_map())
+            .lines()
+            .map(str::to_string)
+            .collect()
+    }
+
+    /// `Repeat` writes a merged cell's text into every position it covers, so a row read on
+    /// its own still carries its group -- as `pandas.read_html` copies a spanning cell into
+    /// each cell it spans.
+    #[test]
+    fn repeat_writes_a_vertical_merge_into_every_row_it_spans() {
+        let table = table_of(vec![
+            vec![Cell::with_text("Field"), Cell::with_text("Project")],
+            vec![spanned("Education", 3, 1), Cell::with_text("Textbooks")],
+            vec![Cell::with_text("Tutoring")],
+            vec![Cell::with_text("Training")],
+            vec![Cell::with_text("Welfare"), Cell::with_text("Care")],
+        ]);
+        assert_eq!(
+            repeated(&table),
+            [
+                "| Field | Project |",
+                "| --- | --- |",
+                "| Education | Textbooks |",
+                "| Education | Tutoring |",
+                "| Education | Training |",
+                "| Welfare | Care |",
+            ]
+        );
+        let flattened = render_table(&table, &RenderOptions::new(), &empty_resource_map());
+        assert!(flattened.contains("|  | Tutoring |"), "{flattened}");
+    }
+
+    #[test]
+    fn repeat_fills_a_block_merge_and_keeps_later_cells_in_their_columns() {
+        let table = table_of(vec![
+            vec![spanned("A", 2, 2), Cell::with_text("b")],
+            vec![Cell::with_text("c")],
+            vec![
+                Cell::with_text("d"),
+                Cell::with_text("e"),
+                Cell::with_text("f"),
+            ],
+        ]);
+        let rows = repeated(&table);
+        assert_eq!(rows[0], "| A | A | b |");
+        assert_eq!(rows[2], "| A | A | c |");
+        assert_eq!(rows[3], "| d | e | f |");
+    }
+
+    #[test]
+    fn repeat_clips_a_span_that_runs_past_the_table() {
+        let table = table_of(vec![
+            vec![spanned("A", 5, 1), Cell::with_text("b")],
+            vec![Cell::with_text("c")],
+        ]);
+        assert_eq!(
+            repeated(&table),
+            ["| A | b |", "| --- | --- |", "| A | c |"]
+        );
+    }
+
+    #[test]
+    fn repeat_leaves_a_table_without_merges_unchanged() {
+        let table = table_of(vec![
+            vec![Cell::with_text("a"), Cell::with_text("b")],
+            vec![Cell::with_text("c"), Cell::with_text("d")],
+        ]);
+        let flattened = render_table(&table, &RenderOptions::new(), &empty_resource_map());
+        assert_eq!(repeated(&table).join("\n") + "\n", flattened);
     }
 
     fn inner_table() -> Table {

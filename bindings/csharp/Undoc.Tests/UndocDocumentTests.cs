@@ -36,6 +36,21 @@ public class BasicTests
         Assert.DoesNotContain("added", rejected);
     }
 
+    /// <summary>
+    /// A row under a vertical merge names its group with Repeat, and is empty there without.
+    /// </summary>
+    [Fact]
+    public void MarkdownOptions_TableFallbackRepeatReachesTheRenderer()
+    {
+        NativeTestSupport.EnsureNativeLibraryPrepared();
+        using var doc = UndocDocument.ParseBytes(NativeTestSupport.CreateDocxBytes(
+            """<w:tbl><w:tr><w:tc><w:p><w:r><w:t>Field</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Project</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:tcPr><w:vMerge w:val="restart"/></w:tcPr><w:p><w:r><w:t>Education</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Textbooks</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:tcPr><w:vMerge/></w:tcPr><w:p/></w:tc><w:tc><w:p><w:r><w:t>Tutoring</w:t></w:r></w:p></w:tc></w:tr></w:tbl>""",
+            ""));
+        Assert.DoesNotContain("| Education | Tutoring |", doc.ToMarkdown());
+        var repeated = doc.ToMarkdown(new MarkdownOptions { TableFallback = TableFallback.Repeat });
+        Assert.Contains("| Education | Tutoring |", repeated);
+    }
+
     [Fact]
     public void MarkdownOptions_AValueTheLibraryCannotHonourThrowsInvalidArgument()
     {

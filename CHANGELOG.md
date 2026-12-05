@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`TableFallback::Repeat`: a Markdown table in which a merged cell's content fills every cell it
+  spans.** With the default, a row under a vertical merge has an empty first cell, so a row read on its
+  own -- a search hit, a chunk handed to a language model -- no longer says which group it belongs to.
+  `Repeat` writes the merged content into each position the merge covers, across rows and columns, as
+  `pandas.read_html` reads a spanning cell. Available as `"repeat"` in the FFI options JSON and the
+  Python binding, `TableFallback.Repeat` in the .NET binding, and `--table-mode repeat` on the command
+  line. Tables without merged cells render as before.
+
 ### Fixed
 
 - **PowerPoint speaker notes could be attached to the wrong slide.** The notes of a slide were taken

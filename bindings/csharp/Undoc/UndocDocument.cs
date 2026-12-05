@@ -63,6 +63,9 @@ public enum TableFallback
 
     /// <summary>An HTML table that keeps rowspan and colspan.</summary>
     Html,
+
+    /// <summary>A Markdown table with a merged cell's text in every cell it spans.</summary>
+    Repeat,
 }
 
 /// <summary>
@@ -199,6 +202,7 @@ public class MarkdownOptions
                 {
                     TableFallback.Markdown => "markdown",
                     TableFallback.Html => "html",
+                    TableFallback.Repeat => "repeat",
                     _ => throw new ArgumentOutOfRangeException(nameof(TableFallback)),
                 },
                 MaxHeadingLevel,

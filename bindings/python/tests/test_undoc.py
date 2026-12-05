@@ -411,6 +411,15 @@ class TestConversion:
         ))
         assert doc.to_markdown() != doc.to_markdown(paragraph_spacing=False)
 
+    def test_table_fallback_repeat_reaches_the_renderer(self):
+        # A row under a vertical merge names its group with "repeat", and is
+        # empty there without.
+        doc = parse_bytes(create_docx_with_body_bytes(
+            '<w:tbl><w:tr><w:tc><w:p><w:r><w:t>Field</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Project</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:tcPr><w:vMerge w:val="restart"/></w:tcPr><w:p><w:r><w:t>Education</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Textbooks</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:tcPr><w:vMerge/></w:tcPr><w:p/></w:tc><w:tc><w:p><w:r><w:t>Tutoring</w:t></w:r></w:p></w:tc></w:tr></w:tbl>'
+        ))
+        assert "| Education | Tutoring |" not in doc.to_markdown()
+        assert "| Education | Tutoring |" in doc.to_markdown(table_fallback="repeat")
+
     def test_a_value_the_library_cannot_honour_raises_invalid_argument(self, sample_docx):
         with pytest.raises(UndocError) as raised:
             sample_docx.to_markdown(max_heading_level=9)

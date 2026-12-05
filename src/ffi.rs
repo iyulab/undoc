@@ -334,7 +334,7 @@ unparser_shared::export_string_getter!(
 /// {
 ///   "image_path_prefix": string,
 ///   "include_images": bool,
-///   "table_fallback": "markdown" | "html",
+///   "table_fallback": "markdown" | "html" | "repeat",
 ///   "max_heading_level": number,
 ///   "include_frontmatter": bool,
 ///   "preserve_line_breaks": bool,
@@ -385,6 +385,7 @@ struct FfiRenderOptions {
 enum FfiTableFallback {
     Markdown,
     Html,
+    Repeat,
 }
 
 #[derive(serde::Deserialize)]
@@ -426,6 +427,7 @@ impl TryFrom<FfiRenderOptions> for RenderOptions {
             options.table_fallback = match fallback {
                 FfiTableFallback::Markdown => TableFallback::Markdown,
                 FfiTableFallback::Html => TableFallback::Html,
+                FfiTableFallback::Repeat => TableFallback::Repeat,
             };
         }
         if let Some(level) = ffi.max_heading_level {
@@ -1098,6 +1100,21 @@ mod tests {
             rejected.contains("kept") && !rejected.contains("added"),
             "{rejected}"
         );
+    }
+
+    /// A row under a vertical merge names its group with `repeat`, and is empty there without.
+    #[test]
+    fn table_fallback_repeat_reaches_the_renderer() {
+        let data = docx_with_body(
+            r#"<w:tbl><w:tr><w:tc><w:p><w:r><w:t>Field</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Project</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:tcPr><w:vMerge w:val="restart"/></w:tcPr><w:p><w:r><w:t>Education</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Textbooks</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:tcPr><w:vMerge/></w:tcPr><w:p/></w:tc><w:tc><w:p><w:r><w:t>Tutoring</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#,
+        );
+        let flattened = render_with_options(&data, None).unwrap();
+        assert!(
+            !flattened.contains("| Education | Tutoring |"),
+            "{flattened}"
+        );
+        let repeated = render_with_options(&data, Some(r#"{"table_fallback":"repeat"}"#)).unwrap();
+        assert!(repeated.contains("| Education | Tutoring |"), "{repeated}");
     }
 
     #[test]

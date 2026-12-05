@@ -266,7 +266,8 @@ class Undoc:
             image_path_prefix: Prefix of the image paths written
             include_images: Write ``![alt](path)`` references for the images
             table_fallback: A table with merged cells as ``"markdown"`` (merges
-                flattened) or ``"html"`` (rowspan/colspan kept)
+                flattened), ``"html"`` (rowspan/colspan kept) or ``"repeat"`` (a
+                merged cell's text in every cell it spans)
             max_heading_level: The deepest heading level written (1-6)
             preserve_line_breaks: Keep line breaks inside paragraphs
             include_empty_paragraphs: Keep empty paragraphs as blank lines

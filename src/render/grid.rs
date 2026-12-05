@@ -36,6 +36,32 @@ pub(super) fn lay_out(table: &Table) -> Vec<Vec<Option<&Cell>>> {
         .collect()
 }
 
+/// As [`lay_out`], with every column a merge covers holding the cell that owns it: a
+/// vertical span fills the rows below it, a horizontal one the columns after it. A span that
+/// runs past the table is clipped to it, and a column already holding a cell keeps it.
+pub(super) fn lay_out_filled(table: &Table) -> Vec<Vec<Option<&Cell>>> {
+    let mut grid = lay_out(table);
+    let height = grid.len();
+    let width = grid.first().map_or(0, Vec::len);
+    for (row_idx, (cols, row)) in table
+        .cell_columns()
+        .into_iter()
+        .zip(&table.rows)
+        .enumerate()
+    {
+        for (col, cell) in cols.into_iter().zip(&row.cells) {
+            let row_end = (row_idx + cell.row_span.max(1) as usize).min(height);
+            let col_end = (col + cell.col_span.max(1) as usize).min(width);
+            for slots in &mut grid[row_idx..row_end] {
+                for slot in slots[col..col_end].iter_mut().filter(|slot| slot.is_none()) {
+                    *slot = Some(cell);
+                }
+            }
+        }
+    }
+    grid
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
