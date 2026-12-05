@@ -19,6 +19,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A presentation with a link whose address contains "chart" failed to convert.** PowerPoint
+  slides took every relationship whose target mentioned "chart" for a chart and tried to read the
+  link's address as a part of the package (`MissingComponent`); Word documents did the same for a
+  chart relationship pointing outside the package, and read a `chartEx` relationship's part with the
+  chart reader. A chart is now the part an internal `chart` relationship names (ECMA-376 Part 1,
+  21.2), resolved like any other relationship target.
+
 - **PowerPoint speaker notes could be attached to the wrong slide.** The notes of a slide were taken
   from the notes part numbered like the slide, but notes parts are numbered in the order they were
   made: in a deck whose first slide has no notes, the second slide's notes are `notesSlide1.xml`, and

@@ -180,20 +180,16 @@ impl DocxParser {
     fn parse_charts(&self) -> Result<Vec<Table>> {
         let mut tables = Vec::new();
 
-        // Find chart relationships in document.xml.rels
+        // The document's charts are the parts its chart relationships name (ECMA-376 Part 1,
+        // 21.2): not a relationship of another kind whose type mentions charts (`chartEx`), and
+        // not one pointing outside the package.
         for (rel_type, rels) in &self.relationships.by_type {
-            if !rel_type.contains("chart") {
+            if !rel_type.ends_with("/chart") {
                 continue;
             }
 
-            for rel in rels {
-                // Resolve chart path relative to document.xml
-                // Target is like "charts/chart1.xml"
-                let chart_path = if rel.target.starts_with('/') {
-                    rel.target[1..].to_string()
-                } else {
-                    format!("word/{}", rel.target)
-                };
+            for rel in rels.iter().filter(|rel| !rel.external) {
+                let chart_path = OoxmlContainer::resolve_path("word/document.xml", &rel.target);
 
                 // Read and parse chart XML
                 let chart_xml = self.container.read_xml(&chart_path)?;
@@ -3689,6 +3685,51 @@ mod tests {
             ),
             other => panic!("expected InvalidData, got {other:?}"),
         }
+    }
+
+    /// A chart is a part of the package its chart relationship names (ECMA-376 Part 1, 21.2):
+    /// a relationship of another kind whose type mentions charts, or one pointing outside the
+    /// package, names no chart part to read.
+    #[test]
+    fn test_only_internal_chart_relationships_are_read_as_charts() {
+        use std::io::{Cursor, Write};
+        use zip::write::SimpleFileOptions;
+
+        let document_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body><w:p><w:r><w:t>Body</w:t></w:r></w:p></w:body>
+</w:document>"#;
+        let document_rels = r#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rIdOut" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="https://example.com/chart1.xml" TargetMode="External"/>
+  <Relationship Id="rIdEx" Type="http://schemas.microsoft.com/office/2014/relationships/chartEx" Target="charts/chartEx1.xml"/>
+</Relationships>"#;
+
+        let buf = Cursor::new(Vec::new());
+        let mut zip = zip::ZipWriter::new(buf);
+        let options =
+            SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        zip.start_file("[Content_Types].xml", options).unwrap();
+        zip.write_all(br#"<?xml version="1.0" encoding="UTF-8"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+</Types>"#).unwrap();
+        zip.start_file("_rels/.rels", options).unwrap();
+        zip.write_all(br#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+</Relationships>"#).unwrap();
+        zip.start_file("word/document.xml", options).unwrap();
+        zip.write_all(document_xml.as_bytes()).unwrap();
+        zip.start_file("word/_rels/document.xml.rels", options)
+            .unwrap();
+        zip.write_all(document_rels.as_bytes()).unwrap();
+        let data = zip.finish().unwrap().into_inner();
+
+        let doc = DocxParser::from_bytes(data).unwrap().parse().unwrap();
+        assert!(doc.plain_text().contains("Body"));
     }
 
     #[test]

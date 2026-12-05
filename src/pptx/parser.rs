@@ -235,6 +235,17 @@ impl PptxParser {
                 .filter(|rel| !rel.external && rel.rel_type.ends_with("/notesSlide"))
                 .map(|rel| OoxmlContainer::resolve_path(&slide_path, &rel.target))
                 .min();
+            // The slide's charts are the parts its chart relationships name (ECMA-376 Part 1,
+            // 21.2) -- not every target whose address mentions a chart, which a link can.
+            let chart_parts: HashMap<String, String> = slide_full_rels
+                .by_id
+                .values()
+                .filter(|rel| !rel.external && rel.rel_type.ends_with("/chart"))
+                .map(|rel| {
+                    let part = OoxmlContainer::resolve_path(&slide_path, &rel.target);
+                    (rel.id.clone(), part)
+                })
+                .collect();
             let slide_rels = slide_full_rels.into_targets_by_id();
 
             if let Some(xml) = self.container.read_xml_optional(&slide_path)? {
@@ -247,7 +258,7 @@ impl PptxParser {
                 let blocks = self.parse_slide_content_with_rels(
                     &xml,
                     &slide_rels,
-                    &slide_path,
+                    &chart_parts,
                     &inherited_phs,
                     &inherited_bullets,
                 )?;
@@ -298,7 +309,7 @@ impl PptxParser {
         self.parse_slide_content_with_rels(
             xml,
             &HashMap::new(),
-            "",
+            &HashMap::new(),
             &HashMap::new(),
             &InheritedBullets::default(),
         )
@@ -309,7 +320,7 @@ impl PptxParser {
         &self,
         xml: &str,
         rels: &HashMap<String, String>,
-        slide_path: &str,
+        chart_parts: &HashMap<String, String>,
         inherited_phs: &HashMap<String, Vec<Paragraph>>,
         inherited_bullets: &InheritedBullets,
     ) -> Result<Vec<Block>> {
@@ -333,7 +344,7 @@ impl PptxParser {
         }
 
         // Charts are converted to tables for RAG-ready output.
-        for (at, table) in self.parse_charts(xml, rels, slide_path)? {
+        for (at, table) in self.parse_charts(xml, chart_parts)? {
             placed.push((at, Block::Table(table)));
         }
 
@@ -514,8 +525,8 @@ impl PptxParser {
         Ok(images)
     }
 
-    /// Parse charts referenced in slide relationships and convert to tables for RAG-ready output.
-    /// Chart data is extracted from ppt/charts/chartN.xml files.
+    /// Parse the slide's charts -- `chart_parts` maps each chart relationship to the part it
+    /// names -- and convert them to tables for RAG-ready output.
     ///
     /// The charts come in the order the slide draws them: where the slide first names each
     /// relationship. (A map of relationships has no order; reading it as it comes made a slide
@@ -523,46 +534,20 @@ impl PptxParser {
     fn parse_charts(
         &self,
         xml: &str,
-        rels: &HashMap<String, String>,
-        slide_path: &str,
+        chart_parts: &HashMap<String, String>,
     ) -> Result<Vec<(u64, Table)>> {
         let mut tables = Vec::new();
 
-        // Find chart relationships (target contains "chart")
-        let mut chart_rels: Vec<(&String, &String)> = rels
-            .iter()
-            .filter(|(_, target)| target.contains("chart"))
-            .collect();
+        let mut chart_rels: Vec<(&String, &String)> = chart_parts.iter().collect();
         chart_rels
             .sort_by_key(|(id, _)| (xml.find(&format!("\"{id}\"")).unwrap_or(usize::MAX), *id));
-        for (id, target) in chart_rels {
+        for (id, chart_path) in chart_rels {
             // Where the slide draws the chart: its frame names the relationship.
             let at = xml
                 .find(&format!("\"{id}\""))
                 .map_or(u64::MAX, |at| at as u64);
-            // Resolve chart path relative to slide
-            // Relationship target is like "../charts/chart1.xml"
-            let chart_path = if let Some(stripped) = target.strip_prefix("../") {
-                // Relative path from slide directory
-                if let Some(last_slash) = slide_path.rfind('/') {
-                    let slide_dir = &slide_path[..last_slash];
-                    if let Some(parent_slash) = slide_dir.rfind('/') {
-                        let parent_dir = &slide_dir[..parent_slash];
-                        format!("{}/{}", parent_dir, stripped)
-                    } else {
-                        stripped.to_string()
-                    }
-                } else {
-                    stripped.to_string()
-                }
-            } else if let Some(stripped) = target.strip_prefix('/') {
-                stripped.to_string()
-            } else {
-                format!("ppt/{}", target)
-            };
-
             // Read and parse chart XML
-            let chart_xml = self.container.read_xml(&chart_path)?;
+            let chart_xml = self.container.read_xml(chart_path)?;
             let chart_data = charts::parse_chart_xml(&chart_xml)?;
             if !chart_data.is_empty() {
                 let mut table = chart_data.to_table();
@@ -2339,6 +2324,29 @@ mod tests {
             .find(|r| r.text == "the spec")
             .expect("the linked run");
         assert_eq!(run.hyperlink.as_deref(), Some("https://example.com/spec"));
+    }
+
+    /// A chart is the part a `chart` relationship names (ECMA-376 Part 1, 21.2): a link whose
+    /// address happens to contain "chart" is a link, not a chart part to read.
+    #[test]
+    fn test_a_link_whose_address_names_a_chart_is_not_read_as_a_chart() {
+        let shape = r#"<p:sp><p:nvSpPr><p:cNvPr id="2" name="Link"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:txBody><a:bodyPr/><a:p><a:r><a:rPr><a:hlinkClick r:id="rIdLink"/></a:rPr><a:t>the chart</a:t></a:r></a:p></p:txBody></p:sp>"#;
+        let rels = r#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rIdLink" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.com/charts/sales" TargetMode="External"/>
+</Relationships>"#;
+        let data = deck(&[(&slide(shape), rels)], &[]);
+        let doc = PptxParser::from_bytes(data).unwrap().parse().unwrap();
+
+        let run = paragraphs(&doc.sections[0])
+            .iter()
+            .flat_map(|p| p.runs.iter())
+            .find(|r| r.text == "the chart")
+            .expect("the linked run");
+        assert_eq!(
+            run.hyperlink.as_deref(),
+            Some("https://example.com/charts/sales")
+        );
     }
 
     /// A link that jumps to another slide of the deck leads to no address the output can
