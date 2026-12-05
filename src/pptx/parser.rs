@@ -225,6 +225,16 @@ impl PptxParser {
                 .read_optional_relationships_for_part(&slide_path)?;
             let inherited_phs = self.build_inherited_phs(&slide_path, &slide_full_rels)?;
             let inherited_bullets = self.build_inherited_bullets(&slide_path, &slide_full_rels)?;
+            // The slide's notes are the part its notesSlide relationship names (ECMA-376
+            // Part 1, 13.3.5) -- not the notes part numbered like the slide: notes parts are
+            // numbered in the order they were made, so the two only agree when every slide
+            // has notes.
+            let notes_path = slide_full_rels
+                .by_id
+                .values()
+                .filter(|rel| !rel.external && rel.rel_type.ends_with("/notesSlide"))
+                .map(|rel| OoxmlContainer::resolve_path(&slide_path, &rel.target))
+                .min();
             let slide_rels = slide_full_rels.into_targets_by_id();
 
             if let Some(xml) = self.container.read_xml_optional(&slide_path)? {
@@ -246,14 +256,13 @@ impl PptxParser {
                 }
             }
 
-            let notes_path = slide_path
-                .replace("slides/slide", "notesSlides/notesSlide")
-                .replace("slides\\slide", "notesSlides\\notesSlide");
-            if let Some(xml) = self.container.read_xml_optional(&notes_path)? {
-                let notes_rels = self.parse_slide_relationships(&notes_path)?;
-                let notes = self.parse_notes_with_rels(&xml, &notes_rels)?;
-                if !notes.is_empty() {
-                    section.notes = Some(notes);
+            if let Some(notes_path) = notes_path {
+                if let Some(xml) = self.container.read_xml_optional(&notes_path)? {
+                    let notes_rels = self.parse_slide_relationships(&notes_path)?;
+                    let notes = self.parse_notes_with_rels(&xml, &notes_rels)?;
+                    if !notes.is_empty() {
+                        section.notes = Some(notes);
+                    }
                 }
             }
         }
@@ -1136,16 +1145,30 @@ impl PptxParser {
         let mut buf = Vec::new();
         let mut in_paragraph = false;
         let mut runs = RunReader::default();
+        // A shape that is one of the page's presentational placeholders (slide number,
+        // date, header, footer): its text is not part of the content.
+        let mut in_furniture = false;
 
         loop {
             match reader.read_event_into(&mut buf) {
                 Ok(quick_xml::events::Event::Start(ref e)) => {
-                    if e.name().local_name().as_ref() == "p" {
-                        in_paragraph = true;
-                        runs.start_paragraph();
-                    } else if in_paragraph {
-                        runs.element(e, false, rels);
+                    match e.name().local_name().as_ref() {
+                        "p" => {
+                            in_paragraph = true;
+                            runs.start_paragraph();
+                        }
+                        "sp" => in_furniture = false,
+                        "ph" => in_furniture = is_presentational(&Placeholder::of(e)),
+                        _ if in_paragraph => {
+                            runs.element(e, false, rels);
+                        }
+                        _ => {}
                     }
+                }
+                Ok(quick_xml::events::Event::Empty(ref e))
+                    if e.name().local_name().as_ref() == "ph" =>
+                {
+                    in_furniture = is_presentational(&Placeholder::of(e));
                 }
                 Ok(quick_xml::events::Event::Empty(ref e)) if in_paragraph => {
                     runs.element(e, true, rels);
@@ -1159,7 +1182,7 @@ impl PptxParser {
                 Ok(quick_xml::events::Event::End(ref e)) => {
                     if e.name().local_name().as_ref() == "p" {
                         let runs = runs.finish();
-                        if !runs.is_empty() {
+                        if !runs.is_empty() && !in_furniture {
                             paragraphs.push(Paragraph {
                                 runs,
                                 ..Default::default()
@@ -1229,7 +1252,6 @@ impl PptxParser {
 
         // Remove presentational placeholders — these are dynamic at display time
         // and would inject noise (footer text, slide numbers, dates) into every slide.
-        const PRESENTATIONAL: &[&str] = &["dt", "sldNum", "ftr", "hdr", "sldImg"];
         inherited.retain(|k, _| !PRESENTATIONAL.contains(&k.as_str()));
 
         Ok(inherited)
@@ -1847,6 +1869,18 @@ impl RunReader {
 struct Placeholder {
     kind: Option<String>,
     idx: Option<String>,
+}
+
+/// The placeholder types that are page furniture -- filled in at display time (date, slide
+/// number) or repeated on every page (header, footer, the slide image of a notes page) --
+/// rather than content.
+const PRESENTATIONAL: &[&str] = &["dt", "sldNum", "ftr", "hdr", "sldImg"];
+
+fn is_presentational(placeholder: &Placeholder) -> bool {
+    placeholder
+        .kind
+        .as_deref()
+        .is_some_and(|kind| PRESENTATIONAL.contains(&kind))
 }
 
 impl Placeholder {
@@ -3173,6 +3207,7 @@ mod tests {
         zip.write_all(
             br#"<?xml version="1.0" encoding="UTF-8"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rIdNotes" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide" Target="../notesSlides/notesSlide1.xml"/>
 </Relationships>"#,
         )
         .unwrap();
@@ -3185,6 +3220,133 @@ mod tests {
         zip.write_all(notes_xml.as_bytes()).unwrap();
 
         zip.finish().unwrap().into_inner()
+    }
+
+    /// A deck of slides whose notes parts are tied to them only by relationship: slide `i`
+    /// (1-based) links to `notes[i - 1]`'s part, numbered in the order the notes parts were
+    /// written, as PowerPoint and pandoc number them -- not after the slide.
+    fn deck_with_linked_notes(slides: &[(&str, Option<&str>)]) -> Vec<u8> {
+        use std::io::{Cursor, Write};
+        const P: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
+        const R: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        let mut put = |name: &str, body: &str| {
+            zip.start_file(name, options).unwrap();
+            zip.write_all(body.as_bytes()).unwrap();
+        };
+
+        put(
+            "_rels/.rels",
+            &format!(
+                r#"<Relationships xmlns="{P}"><Relationship Id="rId1" Type="{R}/officeDocument" Target="ppt/presentation.xml"/></Relationships>"#
+            ),
+        );
+        let ids: String = (1..=slides.len())
+            .map(|i| format!(r#"<p:sldId id="{}" r:id="rId{i}"/>"#, 255 + i))
+            .collect();
+        put(
+            "ppt/presentation.xml",
+            &format!(
+                r#"<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="{R}"><p:sldIdLst>{ids}</p:sldIdLst></p:presentation>"#
+            ),
+        );
+        let slide_rels: String = (1..=slides.len())
+            .map(|i| {
+                format!(
+                    r#"<Relationship Id="rId{i}" Type="{R}/slide" Target="slides/slide{i}.xml"/>"#
+                )
+            })
+            .collect();
+        put(
+            "ppt/_rels/presentation.xml.rels",
+            &format!(r#"<Relationships xmlns="{P}">{slide_rels}</Relationships>"#),
+        );
+
+        let mut notes_number = 0;
+        for (i, (slide, notes)) in slides.iter().enumerate() {
+            let n = i + 1;
+            put(&format!("ppt/slides/slide{n}.xml"), slide);
+            let rel = match notes {
+                Some(notes) => {
+                    notes_number += 1;
+                    put(
+                        &format!("ppt/notesSlides/notesSlide{notes_number}.xml"),
+                        notes,
+                    );
+                    format!(
+                        r#"<Relationship Id="rId9" Type="{R}/notesSlide" Target="../notesSlides/notesSlide{notes_number}.xml"/>"#
+                    )
+                }
+                None => String::new(),
+            };
+            put(
+                &format!("ppt/slides/_rels/slide{n}.xml.rels"),
+                &format!(r#"<Relationships xmlns="{P}">{rel}</Relationships>"#),
+            );
+        }
+        zip.finish().unwrap().into_inner()
+    }
+
+    fn slide_with_text(text: &str) -> String {
+        format!(
+            r#"<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>{text}</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>"#
+        )
+    }
+
+    /// The notes of a slide are the part its `notesSlide` relationship names (ECMA-376
+    /// Part 1, 13.3.5). Their numbers follow the notes parts, not the slides: when the
+    /// first slide has none, the second slide's notes are `notesSlide1.xml`.
+    #[test]
+    fn test_notes_follow_the_slide_relationship_not_the_slide_number() {
+        let first = slide_with_text("Product Update");
+        let second = slide_with_text("Agenda");
+        let notes = r#"<p:notes xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree><p:sp><p:nvSpPr><p:cNvPr id="2" name="Notes"/><p:cNvSpPr/><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>Keep the agenda under one minute.</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:notes>"#;
+        let data = deck_with_linked_notes(&[(&first, None), (&second, Some(notes))]);
+
+        let doc = PptxParser::from_bytes(data).unwrap().parse().unwrap();
+
+        assert!(
+            doc.sections[0].notes.is_none(),
+            "{:?}",
+            doc.sections[0].notes
+        );
+        let notes = doc.sections[1].notes.as_ref().expect("slide 2 has notes");
+        assert_eq!(notes[0].plain_text(), "Keep the agenda under one minute.");
+    }
+
+    /// A notes page carries the slide number, date, header and footer as placeholders, the
+    /// way a slide does; they are page furniture, not what the speaker wrote. The notes are
+    /// the body placeholder's text and any text the author added.
+    #[test]
+    fn test_notes_leave_out_the_notes_page_furniture() {
+        let slide = slide_with_text("Agenda");
+        let sp = |ph: &str, text: &str| {
+            format!(
+                r#"<p:sp><p:nvSpPr><p:cNvPr id="2" name="s"/><p:cNvSpPr/><p:nvPr>{ph}</p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>{text}</a:t></a:r></a:p></p:txBody></p:sp>"#
+            )
+        };
+        let notes = format!(
+            r#"<p:notes xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree>{}{}{}{}{}</p:spTree></p:cSld></p:notes>"#,
+            sp(r#"<p:ph type="hdr"/>"#, "Header"),
+            sp(r#"<p:ph type="body" idx="1"/>"#, "Keep it short."),
+            sp(r#"<p:ph type="sldNum" idx="5"/>"#, "2"),
+            sp(r#"<p:ph type="dt" idx="3"/>"#, "12/4/2026"),
+            sp("", "An added text box."),
+        );
+        let data = deck_with_linked_notes(&[(&slide, Some(&notes))]);
+
+        let doc = PptxParser::from_bytes(data).unwrap().parse().unwrap();
+
+        let notes: Vec<String> = doc.sections[0]
+            .notes
+            .as_ref()
+            .expect("the slide has notes")
+            .iter()
+            .map(|p| p.plain_text())
+            .collect();
+        assert_eq!(notes, ["Keep it short.", "An added text box."]);
     }
 
     fn create_minimal_pptx_with_relationships(
@@ -3829,6 +3991,7 @@ mod tests {
         zip.write_all(
             br#"<?xml version="1.0" encoding="UTF-8"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rIdNotes" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide" Target="../notesSlides/notesSlide1.xml"/>
 </Relationships>"#,
         )
         .unwrap();

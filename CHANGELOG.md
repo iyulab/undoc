@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **PowerPoint speaker notes could be attached to the wrong slide.** The notes of a slide were taken
+  from the notes part numbered like the slide, but notes parts are numbered in the order they were
+  made: in a deck whose first slide has no notes, the second slide's notes are `notesSlide1.xml`, and
+  they came out under the first slide. A slide's notes are now the part its `notesSlide`
+  relationship names (ECMA-376 Part 1, 13.3.5). The slide number, date, header and footer of the
+  notes page are no longer part of the notes text -- the same placeholders a slide already leaves
+  out.
+
 ## [0.30.0] - 2026-12-02
 
 ### Changed
