@@ -16,6 +16,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   relationship names (ECMA-376 Part 1, 13.3.5). The slide number, date, header and footer of the
   notes page are no longer part of the notes text -- the same placeholders a slide already leaves
   out.
+- **Nested lists in Markdown were indented two spaces per level, which nests only under a bullet.**
+  Under `1. ` an item's content starts at the fourth column, so a sub-item indented two spaces ended
+  the numbered list, opened a new one, and the numbering restarted (CommonMark 0.31, 5.2). A
+  sub-item is now indented to its parent item's content column -- three spaces under `1. `, four
+  under `10. `, two under `- ` -- and an item with no parent item in the document is written at the
+  margin instead of indented into a code block.
 
 ## [0.30.0] - 2026-12-02
 

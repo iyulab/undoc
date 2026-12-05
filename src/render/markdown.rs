@@ -151,11 +151,13 @@ fn render_section_impl(
     }
 
     let mut in_block = 0usize;
+    let mut open_items = OpenItems::default();
     for (block_idx, block) in section.content.iter().enumerate() {
         if in_block > 0 {
             in_block -= 1;
             continue;
         }
+        let written = output.len();
         match block {
             Block::Paragraph(para) if para.code_block => {
                 let (code, blocks) = render_code_block(&section.content[block_idx..], options);
@@ -163,7 +165,7 @@ fn render_section_impl(
                 in_block = blocks - 1;
             }
             Block::Paragraph(para) => {
-                let md = render_paragraph(para, options, None, resource_map);
+                let md = render_paragraph_in(para, options, None, resource_map, &mut open_items);
                 if !md.is_empty() || options.include_empty_paragraphs {
                     output.push_str(&md);
                     let in_list = para.list_info.is_some();
@@ -205,6 +207,9 @@ fn render_section_impl(
                     output.push_str("\n\n");
                 }
             }
+        }
+        if output.len() != written && !is_list_item(block) {
+            open_items.close_all();
         }
     }
 
@@ -327,11 +332,13 @@ fn to_markdown_with_analyzer(
 
         // Render content blocks
         let mut in_block = 0usize;
+        let mut open_items = OpenItems::default();
         for (block_idx, block) in section.content.iter().enumerate() {
             if in_block > 0 {
                 in_block -= 1;
                 continue;
             }
+            let written = output.len();
             match block {
                 Block::Paragraph(para) if para.code_block => {
                     let (code, blocks) = render_code_block(&section.content[block_idx..], options);
@@ -342,7 +349,13 @@ fn to_markdown_with_analyzer(
                 Block::Paragraph(para) => {
                     // Get the pre-computed decision for this paragraph
                     let decision = section_decisions.and_then(|d| d.get(para_idx)).copied();
-                    let md = render_paragraph(para, options, decision, &resource_map);
+                    let md = render_paragraph_in(
+                        para,
+                        options,
+                        decision,
+                        &resource_map,
+                        &mut open_items,
+                    );
 
                     if !md.is_empty() || options.include_empty_paragraphs {
                         output.push_str(&md);
@@ -391,6 +404,9 @@ fn to_markdown_with_analyzer(
                         output.push_str("\n\n");
                     }
                 }
+            }
+            if output.len() != written && !is_list_item(block) {
+                open_items.close_all();
             }
         }
 
@@ -495,7 +511,37 @@ fn escape_yaml(s: &str) -> String {
     s.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
-/// Render a paragraph to Markdown.
+/// The list items still open at the point the renderer has reached, as (level, the column
+/// their content starts at).
+///
+/// A nested item belongs to the item above it only if it is indented to that item's
+/// content column -- the parent's indentation plus the width of its marker, `1. ` three,
+/// `10. ` four, `- ` two (CommonMark 0.31, 5.2). A fixed indentation per level is right
+/// under one marker width and wrong under the others.
+#[derive(Debug, Default)]
+struct OpenItems(Vec<(u8, usize)>);
+
+impl OpenItems {
+    /// Open an item at `level` whose marker is `marker_width` columns wide; returns the
+    /// indentation to write it at. An item nests under the nearest open item of a lower
+    /// level; with none, it is written at the margin.
+    fn open(&mut self, level: u8, marker_width: usize) -> usize {
+        while self.0.last().is_some_and(|&(open, _)| open >= level) {
+            self.0.pop();
+        }
+        let indent = self.0.last().map_or(0, |&(_, column)| column);
+        self.0.push((level, indent + marker_width));
+        indent
+    }
+
+    /// Something other than a list item was written: the list has ended.
+    fn close_all(&mut self) {
+        self.0.clear();
+    }
+}
+
+/// Render a paragraph to Markdown, on its own: not inside a list that earlier paragraphs
+/// opened.
 ///
 /// If `heading_decision` is provided (from HeadingAnalyzer), it takes precedence
 /// over the simple heading detection logic.
@@ -504,6 +550,23 @@ fn render_paragraph(
     options: &RenderOptions,
     heading_decision: Option<HeadingDecision>,
     resource_map: &ResourceMap,
+) -> String {
+    render_paragraph_in(
+        para,
+        options,
+        heading_decision,
+        resource_map,
+        &mut OpenItems::default(),
+    )
+}
+
+/// Render a paragraph to Markdown after the list items `open_items` holds.
+fn render_paragraph_in(
+    para: &Paragraph,
+    options: &RenderOptions,
+    heading_decision: Option<HeadingDecision>,
+    resource_map: &ResourceMap,
+    open_items: &mut OpenItems,
 ) -> String {
     let mut output = String::new();
 
@@ -552,19 +615,14 @@ fn render_paragraph(
 
     // Handle list items
     if let Some(ref list_info) = merged_para.list_info {
-        let indent = "  ".repeat(list_info.level as usize);
-        output.push_str(&indent);
-        match list_info.list_type {
-            crate::model::ListType::Bullet => {
-                output.push(options.list_marker);
-                output.push(' ');
-            }
-            crate::model::ListType::Numbered => {
-                let num = list_info.number.unwrap_or(1);
-                output.push_str(&format!("{}. ", num));
-            }
-            crate::model::ListType::None => {}
-        }
+        let marker = match list_info.list_type {
+            crate::model::ListType::Bullet => format!("{} ", options.list_marker),
+            crate::model::ListType::Numbered => format!("{}. ", list_info.number.unwrap_or(1)),
+            crate::model::ListType::None => String::new(),
+        };
+        let indent = open_items.open(list_info.level, marker.chars().count());
+        output.push_str(&" ".repeat(indent));
+        output.push_str(&marker);
     }
 
     // Decide whether the heading text is uniformly emphasized (a styling
@@ -699,6 +757,11 @@ fn push_code_block(output: &mut String, code: &str, options: &RenderOptions) {
     } else {
         "\n"
     });
+}
+
+/// True when the block is a list paragraph (not a code block a list paragraph opens).
+fn is_list_item(block: &Block) -> bool {
+    matches!(block, Block::Paragraph(p) if p.list_info.is_some() && !p.code_block)
 }
 
 /// True when the next block is another list paragraph — used to decide
@@ -2146,6 +2209,71 @@ mod tests {
         );
         // Blank line still separates the list from the following paragraph.
         assert!(md.contains("- Charlie\n\nAfter list."), "got {md:?}");
+    }
+
+    /// A nested item is indented to the content column of the item it belongs to: the
+    /// width of that item's marker (CommonMark 0.31, 5.2 «List items»). Under `1. ` that is
+    /// three spaces, under `10. ` four, under `- ` two; fewer than that and the sub-items
+    /// end the parent list and start a list of their own.
+    #[test]
+    fn test_nested_items_are_indented_to_the_parent_items_content() {
+        use crate::model::{ListInfo, ListType};
+        let item = |text: &str, list_type: ListType, level: u8, number: Option<u32>| {
+            let mut p = Paragraph::with_text(text);
+            p.list_info = Some(ListInfo {
+                list_type,
+                level,
+                number,
+                marker_image: None,
+            });
+            p
+        };
+        let mut doc = Document::new();
+        let mut section = Section::new(0);
+        for p in [
+            item("Water levels", ListType::Numbered, 0, Some(1)),
+            item("North basin", ListType::Bullet, 1, None),
+            item("Gauge 7", ListType::Numbered, 2, Some(1)),
+            item("South basin", ListType::Bullet, 1, None),
+            item("Equipment", ListType::Numbered, 0, Some(10)),
+            item("Pumps", ListType::Bullet, 1, None),
+        ] {
+            section.add_paragraph(p);
+        }
+        doc.add_section(section);
+
+        let md = to_markdown(&doc, &RenderOptions::default()).unwrap();
+
+        assert!(
+            md.contains(
+                "1. Water levels\n   - North basin\n     1. Gauge 7\n   - South basin\n10. Equipment\n    - Pumps"
+            ),
+            "got {md:?}"
+        );
+    }
+
+    /// An item whose parent items are not in the document (a list that opens at level 2)
+    /// has nothing to nest under: it is written at the margin, not indented into an
+    /// indented code block.
+    #[test]
+    fn test_an_item_without_a_parent_item_is_not_indented() {
+        use crate::model::{ListInfo, ListType};
+        let mut p = Paragraph::with_text("Orphan");
+        p.list_info = Some(ListInfo {
+            list_type: ListType::Bullet,
+            level: 2,
+            number: None,
+            marker_image: None,
+        });
+        let mut doc = Document::new();
+        let mut section = Section::new(0);
+        section.add_paragraph(Paragraph::with_text("Before."));
+        section.add_paragraph(p);
+        doc.add_section(section);
+
+        let md = to_markdown(&doc, &RenderOptions::default()).unwrap();
+
+        assert!(md.contains("Before.\n\n- Orphan"), "got {md:?}");
     }
 
     /// `cleanup: None` has to mean no post-processing. Blank runs that the *document* asked
