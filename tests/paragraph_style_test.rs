@@ -33,6 +33,8 @@ const STYLES: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <w:style w:type="paragraph" w:styleId="Quote"><w:name w:val="Quote"/><w:basedOn w:val="Normal"/><w:rPr><w:i/></w:rPr></w:style>
 <w:style w:type="paragraph" w:styleId="LeadIn"><w:name w:val="Lead In"/><w:basedOn w:val="Quote"/><w:rPr><w:b/></w:rPr></w:style>
 <w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:pPr><w:outlineLvl w:val="0"/></w:pPr><w:rPr><w:b/></w:rPr></w:style>
+<w:style w:type="paragraph" w:styleId="Heading"><w:name w:val="Heading"/><w:basedOn w:val="Normal"/><w:rPr><w:b/></w:rPr></w:style>
+<w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:basedOn w:val="Heading"/><w:pPr></w:pPr></w:style>
 <w:style w:type="character" w:styleId="Strong"><w:name w:val="Strong"/><w:rPr><w:b/></w:rPr></w:style>
 </w:styles>"#;
 
@@ -110,4 +112,12 @@ fn a_bold_heading_style_does_not_bold_its_heading_text() {
     let md = markdown(&para("Heading1", &run("Introduction", "")));
     assert!(md.contains("# Introduction"), "{md}");
     assert!(!md.contains("**"), "{md}");
+}
+
+#[test]
+fn a_built_in_heading_style_without_an_outline_level_is_a_heading() {
+    // As a LibreOffice export writes it: `heading 2` based on a bold `Heading`, no outline level.
+    let md = markdown(&para("Heading2", &run("Risks", "")));
+    assert!(md.contains("## Risks"), "{md}");
+    assert!(!md.contains("**Risks**"), "{md}");
 }

@@ -331,11 +331,39 @@ impl StyleMap {
         Some(style)
     }
 
+    /// The level of the built-in heading style `style_id` is, or is based on, when no style of
+    /// the chain sets an outline level.
+    ///
+    /// A built-in style is identified by its name, which stays English (`heading 1` ...
+    /// `heading 9`) while its ID may be localized; its outline level is part of the built-in
+    /// definition, so a writer may leave `w:outlineLvl` out (LibreOffice does for `heading 1`).
+    /// Readers that map styles by name (mammoth's default style map, pandoc) read such a style as
+    /// a heading of that level, as the binary format does by its built-in identifier (`sti` 1-9).
+    fn built_in_heading_level(&self, style_id: &str) -> Option<u8> {
+        let mut id = Some(style_id);
+        for _ in 0..=10 {
+            let style = self.styles.get(id?)?;
+            let name = style.name.trim().to_ascii_lowercase();
+            if let Some(level) = name
+                .strip_prefix("heading ")
+                .and_then(|n| n.parse::<u8>().ok())
+                .filter(|n| (1..=9).contains(n))
+            {
+                return Some(level);
+            }
+            id = style.based_on.as_deref();
+        }
+        None
+    }
+
     /// Get the heading level for a style ID.
     pub fn get_heading_level(&self, style_id: &str) -> HeadingLevel {
         if let Some(style) = self.get_resolved(style_id) {
             if let Some(level) = style.outline_level {
                 return HeadingLevel::from_number(level + 1);
+            }
+            if let Some(level) = self.built_in_heading_level(style_id) {
+                return HeadingLevel::from_number(level);
             }
             // Also check for Title/Subtitle styles
             let name_lower = style.name.to_lowercase();
@@ -411,5 +439,39 @@ mod tests {
         assert_eq!(map.get_heading_level("Title"), HeadingLevel::H1);
         assert_eq!(map.get_heading_level("Heading2"), HeadingLevel::H2);
         assert_eq!(map.get_heading_level("Unknown"), HeadingLevel::None);
+    }
+
+    /// The styles a LibreOffice export writes: `heading 1` without an outline level, based on a
+    /// `Heading` style that has none either; `heading 2` with one.
+    const BUILT_IN_NAMES: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+    <w:style w:type="paragraph" w:styleId="Heading"><w:name w:val="Heading"/></w:style>
+    <w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Heading"/><w:pPr></w:pPr></w:style>
+    <w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:basedOn w:val="Heading"/><w:pPr><w:outlineLvl w:val="1"/></w:pPr></w:style>
+    <w:style w:type="paragraph" w:styleId="berschrift3"><w:name w:val="Heading 3"/></w:style>
+    <w:style w:type="paragraph" w:styleId="Chapter"><w:name w:val="Chapter"/><w:basedOn w:val="Heading1"/></w:style>
+    <w:style w:type="paragraph" w:styleId="Plain1"><w:name w:val="heading 1"/><w:pPr><w:outlineLvl w:val="9"/></w:pPr></w:style>
+    <w:style w:type="paragraph" w:styleId="Heading10"><w:name w:val="heading 10"/></w:style>
+</w:styles>"#;
+
+    #[test]
+    fn a_built_in_heading_style_without_an_outline_level_is_a_heading() {
+        let map = StyleMap::parse(BUILT_IN_NAMES).unwrap();
+        assert_eq!(map.get_heading_level("Heading1"), HeadingLevel::H1);
+        assert_eq!(map.get_heading_level("Heading2"), HeadingLevel::H2);
+        // The name is what identifies a built-in style; its ID may be localized.
+        assert_eq!(map.get_heading_level("berschrift3"), HeadingLevel::H3);
+        // A style based on one inherits its outline level, implied or not.
+        assert_eq!(map.get_heading_level("Chapter"), HeadingLevel::H1);
+        // The generic parent is not a heading level, and nothing past heading 9 is a built-in.
+        assert_eq!(map.get_heading_level("Heading"), HeadingLevel::None);
+        assert_eq!(map.get_heading_level("Heading10"), HeadingLevel::None);
+    }
+
+    #[test]
+    fn an_outline_level_set_on_the_style_wins_over_its_name() {
+        let map = StyleMap::parse(BUILT_IN_NAMES).unwrap();
+        // Level 9 is body text (ECMA-376 Part 1, 17.3.1.20).
+        assert_eq!(map.get_heading_level("Plain1"), HeadingLevel::None);
     }
 }

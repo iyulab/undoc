@@ -17,6 +17,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   stream covers that points to a mini sector already pointed to, or past the mini stream, ends
   its chain -- unused entries left as zeros instead of `FREESECT` give exactly that error. Applies
   to `.doc`, `.xls` and `.ppt` alike.
+- **A paragraph in a built-in heading style without an outline level came out as bold text**
+  (#16). Heading levels came from `w:outlineLvl` (through `w:basedOn`) and the names Title and
+  Subtitle, so a `heading 1` style without an outline level -- as LibreOffice writes it -- gave
+  `**Quarterly report**` instead of `# Quarterly report`. A built-in style is identified by its
+  name, which stays `heading 1` ... `heading 9` while its ID may be localized; when no style of
+  the chain sets an outline level, that name now gives the level, as the binary `.doc` reader
+  already does by the built-in style identifier. An outline level set on the style still wins.
+
 ## [0.31.0] - 2026-12-05
 
 ### Added
