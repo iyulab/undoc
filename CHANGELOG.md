@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **A compound file whose MiniFAT points to a mini sector twice was refused** with `Malformed
+  MiniFAT (mini sector 0 pointed to twice)` -- reported for Word 97 documents written by macOS
+  TextEdit and `textutil`, which LibreOffice opens (#15). The `cfb` crate's 0.16 release refuses
+  such a file; its permissive validation on its main branch ends the second chain at that entry.
+  undoc now applies the same repair when the crate refuses a file: each MiniFAT entry the mini
+  stream covers that points to a mini sector already pointed to, or past the mini stream, ends
+  its chain -- unused entries left as zeros instead of `FREESECT` give exactly that error. Applies
+  to `.doc`, `.xls` and `.ppt` alike.
 ## [0.31.0] - 2026-12-05
 
 ### Added

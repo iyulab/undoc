@@ -48,10 +48,14 @@ const SIGNATURE: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
 pub(crate) fn open(data: &[u8]) -> io::Result<Container<'_>> {
     match open_reader(Cursor::new(Cow::Borrowed(data))) {
         Ok(container) => Ok(container),
-        Err(error) => match padded(data) {
-            Some(bytes) => open_reader(Cursor::new(Cow::Owned(bytes))),
-            None => Err(error),
-        },
+        Err(error) => {
+            let padded = padded(data);
+            let repaired = minifat_repaired(padded.as_deref().unwrap_or(data));
+            match repaired.or(padded) {
+                Some(bytes) => open_reader(Cursor::new(Cow::Owned(bytes))),
+                None => Err(error),
+            }
+        }
     }
 }
 
@@ -124,7 +128,67 @@ fn check_fat_sector_list<R: Read + Seek>(reader: &mut R) -> io::Result<()> {
 }
 
 fn u32_at(data: &[u8], at: usize) -> Option<u32> {
-    Some(u32::from_le_bytes(data.get(at..at + 4)?.try_into().ok()?))
+    Some(u32::from_le_bytes(
+        data.get(at..at.checked_add(4)?)?.try_into().ok()?,
+    ))
+}
+
+/// `data` with each MiniFAT entry that points where another already does, or past the mini
+/// stream, made the end of its chain -- what the `cfb` crate's own permissive validation does on
+/// its main branch (`89a0a22`, not yet in a release; 0.16 refuses the file with `mini sector N
+/// pointed to twice`). Only the entries the mini stream covers are looked at, as the crate
+/// truncates the rest. `None` when there is nothing to change or the file's tables cannot be
+/// followed (it then stays the crate's error).
+///
+/// TODO(upstream: https://github.com/mdsteele/rust-cfb/commit/89a0a22): remove once a `cfb`
+/// release repairs the MiniFAT itself.
+fn minifat_repaired(data: &[u8]) -> Option<Vec<u8>> {
+    let sector = match u16::from_le_bytes(data.get(30..32)?.try_into().ok()?) {
+        9 => 512,
+        12 => 4096,
+        _ => return None,
+    };
+    let fat_sectors = u32_at(data, 44)? as usize;
+    if fat_sectors > HEADER_DIFAT {
+        return None;
+    }
+    let entries = sector / 4;
+    // Checked: a free or end-of-chain id (0xFFFFFFFF) plus one overflows a 32-bit `usize`.
+    let offset = |id: u32| (id as usize).checked_add(1)?.checked_mul(sector);
+    let mut fat = Vec::with_capacity(fat_sectors * entries);
+    for index in 0..fat_sectors {
+        let base = offset(u32_at(data, 76 + index * 4)?)?;
+        for entry in 0..entries {
+            fat.push(u32_at(data, base.checked_add(entry * 4)?)?);
+        }
+    }
+    // The MiniFAT's sectors, by its chain in the FAT; a chain that loops is no table.
+    let mut minifat_sectors = Vec::new();
+    let mut seen = HashSet::new();
+    let mut id = u32_at(data, 60)?;
+    while id <= MAX_REGULAR_SECTOR {
+        if !seen.insert(id) {
+            return None;
+        }
+        minifat_sectors.push(id);
+        id = *fat.get(id as usize)?;
+    }
+    // The mini stream's length is the root entry's stream size, the first entry of the directory.
+    let root = offset(u32_at(data, 48)?)?;
+    let mini_sectors = (u32_at(data, root.checked_add(120)?)? as usize) / 64;
+    let limit = mini_sectors.min(minifat_sectors.len() * entries);
+    let mut bytes = data.to_vec();
+    let mut pointees = HashSet::new();
+    let mut changed = false;
+    for index in 0..limit {
+        let at = offset(minifat_sectors[index / entries])?.checked_add((index % entries) * 4)?;
+        let to = u32_at(&bytes, at)?;
+        if to <= MAX_REGULAR_SECTOR && (to as usize >= limit || !pointees.insert(to)) {
+            bytes[at..at + 4].copy_from_slice(&ENDOFCHAIN.to_le_bytes());
+            changed = true;
+        }
+    }
+    changed.then_some(bytes)
 }
 
 /// `data` with free sectors added up to the length of its FAT, when that is what is missing.
@@ -258,6 +322,85 @@ mod tests {
         );
         let mut container = open(&data).expect("the zeros are filler, not 127 more FAT sectors");
         assert_eq!(read_data(&mut container), b"hello compound file");
+    }
+
+    /// A compound file (512-byte sectors) whose two small streams live in the mini stream: `/A`
+    /// over mini sectors 0-2, `/B` in mini sector 3.
+    fn mini_file() -> Vec<u8> {
+        let mut file =
+            cfb::CompoundFile::create_with_version(cfb::Version::V3, Cursor::new(Vec::new()))
+                .unwrap();
+        file.create_stream("/A")
+            .unwrap()
+            .write_all(&[b'a'; 150])
+            .unwrap();
+        file.create_stream("/B").unwrap().write_all(b"bee").unwrap();
+        file.flush().unwrap();
+        file.into_inner().into_inner()
+    }
+
+    fn read(container: &mut Container<'_>, name: &str) -> Vec<u8> {
+        let mut out = Vec::new();
+        container
+            .open_stream(name)
+            .unwrap()
+            .read_to_end(&mut out)
+            .unwrap();
+        out
+    }
+
+    /// Header start sectors that are free or end-of-chain ids are no table to repair -- and
+    /// reading them must not overflow on a 32-bit target, where `0xFFFFFFFF + 1` wraps.
+    #[test]
+    fn header_start_sectors_that_are_no_sector_are_not_repaired() {
+        for at in [48, 60, 76] {
+            for id in [FREESECT, ENDOFCHAIN] {
+                let mut data = mini_file();
+                data[at..at + 4].copy_from_slice(&id.to_le_bytes());
+                assert!(minifat_repaired(&data).is_none(), "offset {at}, id {id:#x}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_mini_sector_pointed_to_twice_ends_the_second_chain() {
+        let mut data = mini_file();
+        // The MiniFAT's first sector, and in it the entry of `/B`'s only mini sector: it ends the
+        // chain. Make it point into `/A` instead, as an entry the writer left stale would.
+        let minifat_at = (u32_at(&data, 60).unwrap() as usize + 1) * 512;
+        assert_eq!(u32_at(&data, minifat_at + 3 * 4), Some(ENDOFCHAIN));
+        data[minifat_at + 12..minifat_at + 16].copy_from_slice(&1u32.to_le_bytes());
+        let refused = cfb::CompoundFile::open(Cursor::new(&data[..])).err();
+        assert!(
+            refused.is_some_and(|e| e.to_string().contains("mini sector 1 pointed to twice")),
+            "the cfb crate reads it, so this proves nothing"
+        );
+        let mut container =
+            open(&data).expect("the second pointer ends its chain, as cfb's master");
+        assert_eq!(read(&mut container, "/A"), vec![b'a'; 150]);
+        assert_eq!(read(&mut container, "/B"), b"bee");
+    }
+
+    #[test]
+    fn unused_mini_sectors_filled_with_zeros_are_opened() {
+        let mut data = mini_file();
+        // The mini stream grown to 8 mini sectors (it fits in the sector it has), its unused
+        // MiniFAT entries 4-7 left as zeros instead of FREESECT: each points to mini sector 0.
+        let root = (u32_at(&data, 48).unwrap() as usize + 1) * 512;
+        data[root + 120..root + 124].copy_from_slice(&512u32.to_le_bytes());
+        let minifat_at = (u32_at(&data, 60).unwrap() as usize + 1) * 512;
+        for entry in 4..8 {
+            assert_eq!(u32_at(&data, minifat_at + entry * 4), Some(FREESECT));
+            data[minifat_at + entry * 4..minifat_at + entry * 4 + 4].fill(0);
+        }
+        let refused = cfb::CompoundFile::open(Cursor::new(&data[..])).err();
+        assert!(
+            refused.is_some_and(|e| e.to_string().contains("mini sector 0 pointed to twice")),
+            "the cfb crate reads it, so this proves nothing"
+        );
+        let mut container = open(&data).expect("only the repeated pointers end their chains");
+        assert_eq!(read(&mut container, "/A"), vec![b'a'; 150]);
+        assert_eq!(read(&mut container, "/B"), b"bee");
     }
 
     #[test]
