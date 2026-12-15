@@ -172,6 +172,56 @@ fn a_monospaced_face_alone_does_not_make_a_block() {
     assert_eq!(md(&body), "dotnet restore");
 }
 
+/// A line in a monospaced face that no style calls code.
+fn mono(text: &str) -> String {
+    para("", &run(text, r#"<w:rFonts w:ascii="Courier New"/>"#))
+}
+
+#[test]
+fn monospaced_lines_around_a_code_paragraph_are_in_its_block() {
+    let body = [
+        line("", "The listing:"),
+        para("", ""),
+        mono("data CR;"),
+        line("HTML", "input Time;"),
+        mono("run;"),
+        para("", ""),
+        mono("proc lifetest;"),
+        mono("    strata Treatment;"),
+        para("", ""),
+        line("", "The end."),
+    ]
+    .concat();
+    let md = md(&body);
+    assert!(
+        md.contains(
+            "```\ndata CR;\ninput Time;\nrun;\n\nproc lifetest;\n    strata Treatment;\n```"
+        ),
+        "{md}"
+    );
+    assert_eq!(md.matches("```").count(), 2, "{md}");
+}
+
+#[test]
+fn a_line_that_is_not_all_monospaced_ends_the_block() {
+    let mixed = para(
+        "",
+        &[
+            run("Then type ", ""),
+            run("run;", r#"<w:rFonts w:ascii="Courier New"/>"#),
+        ]
+        .concat(),
+    );
+    let body = [line("HTML", "data CR;"), mixed, mono("quit;")].concat();
+    assert_eq!(md(&body), "```\ndata CR;\n```\n\nThen type run;\n\nquit;");
+}
+
+#[test]
+fn an_empty_code_paragraph_makes_no_listing() {
+    let body = [para("HTML", ""), mono("Typed on a typewriter.")].concat();
+    assert_eq!(md(&body), "Typed on a typewriter.");
+}
+
 #[test]
 fn cleanup_leaves_the_text_of_a_block_alone() {
     // Cleanup rewrites typographic quotes, collapses runs of spaces and drops a line that is

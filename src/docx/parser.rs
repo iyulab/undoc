@@ -433,6 +433,12 @@ impl DocxParser {
             buf.clear();
         }
 
+        let body_style = self.styles.default_paragraph.as_deref();
+        let body_face = body_style
+            .and_then(|id| self.styles.get_resolved(id))
+            .and_then(|style| style.run_props.font_name);
+        extend_code_listings(&mut section.content, body_face.as_deref());
+
         // Resolve and parse header/footer from sectPr references. A single part
         // can be referenced by multiple section types, so parse each part once
         // (preserving document order) and merge the paragraphs into one list.
@@ -1660,8 +1666,6 @@ fn link_state(element: &Option<Option<String>>, fields: &[WordField]) -> (bool, 
     }
 }
 
-/// Character styles that set text as code: pandoc writes `VerbatimChar`, Word names its
-/// built-in ones `HTML Code`, `HTML Keyboard`, `HTML Sample` and `HTML Typewriter`.
 /// How deep tables may nest inside table cells. A table is read by reading its nested tables the
 /// same way, so the depth a file asks for is the depth of the call stack (and of every later walk
 /// over the result): a file that nests thousands of tables overflows the stack. Documents nest a
@@ -1669,6 +1673,8 @@ fn link_state(element: &Option<Option<String>>, fields: &[WordField]) -> (bool, 
 /// read.
 const MAX_TABLE_NESTING: u32 = 64;
 
+/// Character styles that set text as code: pandoc writes `VerbatimChar`, Word names its
+/// built-in ones `HTML Code`, `HTML Keyboard`, `HTML Sample` and `HTML Typewriter`.
 const CODE_CHARACTER_STYLES: &[&str] = &[
     "VerbatimChar",
     "HTMLCode",
@@ -1746,23 +1752,83 @@ fn is_code_paragraph(styles: &StyleMap, para: &Paragraph) -> bool {
     else {
         return false;
     };
-    if para.heading.is_heading()
-        || para.list_info.is_some()
-        || !para.images.is_empty()
-        || para.runs.iter().any(|run| run.note.is_some())
-    {
-        return false;
-    }
-    para.runs
-        .iter()
-        .filter(|run| !run.text.trim().is_empty())
-        .all(|run| match run.style.font.as_deref() {
+    can_be_fenced(para)
+        && text_runs(para).all(|run| match run.style.font.as_deref() {
             _ if run.style.code => true,
-            Some(face) => MONOSPACED_FACES
-                .iter()
-                .any(|mono| face.eq_ignore_ascii_case(mono)),
+            Some(face) => is_monospaced(face),
             None => style == "sourcecode",
         })
+}
+
+/// Whether a fenced block can hold the paragraph: it is text only, and no heading or list item.
+fn can_be_fenced(para: &Paragraph) -> bool {
+    !para.heading.is_heading()
+        && para.list_info.is_none()
+        && para.images.is_empty()
+        && para.runs.iter().all(|run| run.note.is_none())
+}
+
+/// The runs of a paragraph that show something.
+fn text_runs(para: &Paragraph) -> impl Iterator<Item = &TextRun> {
+    para.runs.iter().filter(|run| !run.text.trim().is_empty())
+}
+
+fn is_monospaced(face: &str) -> bool {
+    MONOSPACED_FACES
+        .iter()
+        .any(|mono| face.eq_ignore_ascii_case(mono))
+}
+
+/// Take the lines around a code paragraph that belong to the same listing. A listing typed in a
+/// monospaced face keeps the code style on some of its lines only, and those would be fenced
+/// apart from the rest. A line next to a code paragraph, set in a monospaced face throughout, is
+/// a line of that listing, and so on from that line; so are the empty paragraphs between two of
+/// them. A monospaced face alone does not make code: the listing has to hold a line whose style
+/// says so, and `body_face`, the face the document's plain text is set in, says nothing.
+fn extend_code_listings(blocks: &mut [Block], body_face: Option<&str>) {
+    let is_blank = |block: &Block| match block {
+        Block::Paragraph(p) => can_be_fenced(p) && text_runs(p).next().is_none(),
+        _ => false,
+    };
+    let is_line = |block: &Block| match block {
+        Block::Paragraph(p) => {
+            can_be_fenced(p)
+                && text_runs(p).next().is_some()
+                && (p.code_block
+                    || text_runs(p).all(|run| {
+                        run.style.font.as_deref().is_some_and(|face| {
+                            is_monospaced(face)
+                                && !body_face.is_some_and(|body| face.eq_ignore_ascii_case(body))
+                        })
+                    }))
+        }
+        _ => false,
+    };
+    let mut start = 0;
+    while start < blocks.len() {
+        if !is_line(&blocks[start]) {
+            start += 1;
+            continue;
+        }
+        // The lines from `start`, up to the last one only blank paragraphs separate from it.
+        let mut end = start + 1;
+        for (i, block) in blocks.iter().enumerate().skip(end) {
+            if is_line(block) {
+                end = i + 1;
+            } else if !is_blank(block) {
+                break;
+            }
+        }
+        let styled = |block: &Block| matches!(block, Block::Paragraph(p) if p.code_block && text_runs(p).next().is_some());
+        if blocks[start..end].iter().any(styled) {
+            for block in &mut blocks[start..end] {
+                if let Block::Paragraph(para) = block {
+                    para.code_block = true;
+                }
+            }
+        }
+        start = end;
+    }
 }
 
 /// Apply the character style a run names (`w:rStyle`) to its style: the style's run
@@ -2051,6 +2117,24 @@ fn deduplicate_paragraph_block(paragraphs: Vec<Paragraph>) -> Vec<Paragraph> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_face_of_the_body_text_does_not_extend_a_listing() {
+        let line = |text: &str, code_block: bool| {
+            let mut para = Paragraph::with_text(text);
+            para.runs[0].style.font = Some("Courier New".into());
+            para.code_block = code_block;
+            Block::Paragraph(para)
+        };
+        let joined = |body_face: Option<&str>| {
+            let mut blocks = [line("x = 1", true), line("Dear reader,", false)];
+            extend_code_listings(&mut blocks, body_face);
+            matches!(&blocks[1], Block::Paragraph(p) if p.code_block)
+        };
+        assert!(joined(Some("Times New Roman")));
+        assert!(joined(None));
+        assert!(!joined(Some("courier new")));
+    }
 
     /// A container with no parts, for tests that parse a fragment of document XML. It must
     /// be a real (empty) ZIP archive: zero bytes are not one, and the tests that built their

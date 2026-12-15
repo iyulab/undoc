@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **DOCX: a code listing only some of whose lines carry a code style is one block.** In a listing typed
+  in a monospaced face, a line styled `HTML Preformatted` was fenced by itself and the lines around it
+  were paragraphs. A line set in a monospaced face throughout, next to a code paragraph, is now a line
+  of its block, as are the empty paragraphs between two such lines. A monospaced face alone still
+  makes no block, nor does it count where it is the face of the document's default paragraph style.
+
 ## [0.31.1] - 2026-12-15
 
 ### Added

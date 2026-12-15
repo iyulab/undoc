@@ -359,7 +359,8 @@ pub struct Paragraph {
     pub indent_level: u8,
 
     /// A line of code: the writer gave the paragraph a style that marks code, and set none of
-    /// its text in a proportional face. Markdown writes consecutive code paragraphs as one
+    /// its text in a proportional face -- or it stands next to such a line in the body, set in a
+    /// monospaced face throughout. Markdown writes consecutive code paragraphs as one
     /// fenced block, their text and whitespace as written.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub code_block: bool,
