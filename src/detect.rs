@@ -217,7 +217,7 @@ fn classify_cfb_container<R: Read + Seek>(reader: &mut R) -> Result<FormatType> 
         // A CFB header whose directory will not parse. Still an Office container, still
         // unopenable; guessing which kind would claim more than was established.
         Err(_) => Err(Error::UnsupportedFormat(
-            "OLE/CFB container whose directory could not be read — a legacy binary                      Office format (.doc/.xls/.ppt) or an ECMA-376 encrypted document"
+            "OLE/CFB container whose directory could not be read — a legacy binary Office format (.doc/.xls/.ppt) or an ECMA-376 encrypted document"
                 .to_string(),
         )),
     }

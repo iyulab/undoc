@@ -34,6 +34,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   name, which stays `heading 1` ... `heading 9` while its ID may be localized; when no style of
   the chain sets an outline level, that name now gives the level, as the binary `.doc` reader
   already does by the built-in style identifier. An outline level set on the style still wins.
+- The error for a compound file whose directory cannot be read no longer has a run of spaces in
+  the middle of its message.
 
 ## [0.31.0] - 2026-12-05
 
