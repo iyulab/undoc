@@ -12,17 +12,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The native libraries, command-line tool and bindings link `serde_json` 1.0.157, outside the
   range of RUSTSEC-2026-0649, -0650 (a stack overflow parsing a `Value` from untrusted input) and
   -0659; `serde` 1.0.230 and `pin-project-lite` 0.2.19 replace releases that were yanked.
+- Compound files (`.doc`, `.xls`, `.ppt`) are opened with `cfb` 0.17, which repairs under its
+  permissive validation what undoc repaired itself before handing a file over: a FAT with entries
+  past the end of the file (the Apache POI bug 47950 file), a MiniFAT pointing to a mini sector twice,
+  and a DIFAT repeating a FAT sector, which it refuses before reading the sector again. Classifying a
+  container no longer reads the whole file a second time when the first opening fails. A file cut
+  short inside the sectors its streams use may now open, and reading the stream that runs into the
+  missing part is the error.
 
 ### Fixed
 
 - **A compound file whose MiniFAT points to a mini sector twice was refused** with `Malformed
   MiniFAT (mini sector 0 pointed to twice)` -- reported for Word 97 documents written by macOS
-  TextEdit and `textutil`, which LibreOffice opens (#15). The `cfb` crate's 0.16 release refuses
-  such a file; its permissive validation on its main branch ends the second chain at that entry.
-  undoc now applies the same repair when the crate refuses a file: each MiniFAT entry the mini
-  stream covers that points to a mini sector already pointed to, or past the mini stream, ends
-  its chain -- unused entries left as zeros instead of `FREESECT` give exactly that error. Applies
-  to `.doc`, `.xls` and `.ppt` alike.
+  TextEdit and `textutil`, which LibreOffice opens (#15). undoc now opens compound files with `cfb`
+  0.17, whose permissive validation ends the second chain at such an entry; unused entries left as
+  zeros instead of `FREESECT` give exactly that error. Applies to `.doc`, `.xls` and `.ppt` alike.
 - **A paragraph in a built-in heading style without an outline level came out as bold text**
   (#16). Heading levels came from `w:outlineLvl` (through `w:basedOn`) and the names Title and
   Subtitle, so a `heading 1` style without an outline level -- as LibreOffice writes it -- gave
