@@ -186,4 +186,71 @@ mod tests {
         let mut container = open(&whole).unwrap();
         assert_eq!(read_data(&mut container), b"hello compound file");
     }
+
+    /// A compound file (512-byte sectors) with two streams in regular sectors, `/Big` (8 KiB) and
+    /// `/Other` (4 KiB), and `/Big`'s chain of sectors as the FAT lists it.
+    fn two_stream_file() -> (Vec<u8>, Vec<u32>) {
+        let mut file =
+            cfb::CompoundFile::create_with_version(cfb::Version::V3, Cursor::new(Vec::new()))
+                .unwrap();
+        file.create_stream("/Big")
+            .unwrap()
+            .write_all(&[b'b'; 8192])
+            .unwrap();
+        file.create_stream("/Other")
+            .unwrap()
+            .write_all(&[b'o'; 4096])
+            .unwrap();
+        file.flush().unwrap();
+        let data = file.into_inner().into_inner();
+        let fat_at = (u32_at(&data, 76).unwrap() as usize + 1) * 512;
+        let next = |sector: u32| u32_at(&data, fat_at + sector as usize * 4).unwrap();
+        // The directory's entries are 128 bytes; find `/Big` by its UTF-16 name.
+        let dir_at = (u32_at(&data, 48).unwrap() as usize + 1) * 512;
+        let name: Vec<u8> = "Big".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let entry = (0..4)
+            .map(|e| dir_at + e * 128)
+            .find(|&at| data[at..at + name.len()] == name[..])
+            .unwrap();
+        let mut chain = vec![u32_at(&data, entry + 116).unwrap()];
+        while next(*chain.last().unwrap()) <= 0xFFFF_FFFA {
+            chain.push(next(*chain.last().unwrap()));
+        }
+        assert_eq!(chain.len(), 16, "8 KiB in 512-byte sectors");
+        (data, chain)
+    }
+
+    /// What reading `name` gives: `None` when the file is refused on opening.
+    fn read_whole(data: &[u8], name: &str) -> Option<std::io::Result<Vec<u8>>> {
+        let mut container = open(data).ok()?;
+        let mut out = Vec::new();
+        Some(
+            container
+                .open_stream(name)
+                .and_then(|mut stream| stream.read_to_end(&mut out))
+                .map(|_| out),
+        )
+    }
+
+    #[test]
+    fn a_regular_stream_cut_mid_chain_is_not_read_short() {
+        let (data, chain) = two_stream_file();
+        let cut = (chain[8] as usize + 1) * 512;
+        let read = read_whole(&data[..cut], "/Big").expect("the directory and FAT are whole");
+        assert!(read.is_err(), "read {} bytes of 8192", read.unwrap().len());
+    }
+
+    #[test]
+    fn a_chain_ended_where_it_runs_into_another_is_not_read_short() {
+        let (mut data, chain) = two_stream_file();
+        let fat_at = (u32_at(&data, 76).unwrap() as usize + 1) * 512;
+        // `/Big`'s fourth sector made to point at its sixth, which its fifth already points to:
+        // one of the two pointers ends its chain there, and `/Big` is short of its length.
+        let at = fat_at + chain[3] as usize * 4;
+        data[at..at + 4].copy_from_slice(&chain[5].to_le_bytes());
+        let big = read_whole(&data, "/Big").expect("the directory and FAT are whole");
+        assert!(big.is_err(), "read {} bytes of 8192", big.unwrap().len());
+        let other = read_whole(&data, "/Other").expect("the directory and FAT are whole");
+        assert_eq!(other.unwrap(), vec![b'o'; 4096]);
+    }
 }
