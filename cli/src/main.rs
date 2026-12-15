@@ -65,6 +65,15 @@ struct Cli {
     #[arg(global = false)]
     output: Option<PathBuf>,
 
+    /// Output directory, as `convert -o` takes it -- the same as OUTPUT
+    #[arg(
+        short = 'o',
+        long = "output",
+        value_name = "DIR",
+        conflicts_with = "output"
+    )]
+    output_dir: Option<PathBuf>,
+
     /// Apply text cleanup preset
     #[arg(long, global = true)]
     cleanup: Option<CleanupMode>,
@@ -354,7 +363,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
         if let Some(input) = cli.input {
             return run_convert(ConvertParams {
                 input: &input,
-                output: cli.output.as_ref(),
+                output: cli.output.as_ref().or(cli.output_dir.as_ref()),
                 cleanup: cli.cleanup,
                 refine: cli.refine,
                 formats: &[OutputFormat::Markdown],

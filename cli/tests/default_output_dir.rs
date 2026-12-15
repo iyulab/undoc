@@ -6,6 +6,7 @@
 //! test carries its own fixture.
 
 use std::io::{Cursor, Write};
+use std::path::PathBuf;
 use std::process::Command;
 
 fn minimal_docx() -> Vec<u8> {
@@ -65,4 +66,50 @@ fn convert_without_output_writes_next_to_the_input_named_by_its_extension() {
         "default output must sit beside the input as A2_docx_output/"
     );
     assert!(!tmp.path().join("A2_output").exists());
+}
+
+// Without a subcommand, the output directory is taken either as the second argument or with
+// `-o`, as `convert` takes it; not both.
+
+fn scratch(tag: &str) -> (PathBuf, PathBuf) {
+    let dir = std::env::temp_dir().join(format!("undoc-top-level-o-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let input = dir.join("in.docx");
+    std::fs::write(&input, minimal_docx()).unwrap();
+    (dir, input)
+}
+
+#[test]
+fn the_output_directory_can_be_given_with_dash_o() {
+    let (dir, input) = scratch("flag");
+    let out = dir.join("out");
+    let status = Command::new(env!("CARGO_BIN_EXE_undoc"))
+        .arg(&input)
+        .arg("-o")
+        .arg(&out)
+        .current_dir(&dir)
+        .status()
+        .unwrap();
+    let wrote = out.join("extract.md").exists();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(status.success(), "{status:?}");
+    assert!(wrote, "extract.md must be written into the -o directory");
+}
+
+#[test]
+fn the_output_directory_given_twice_is_refused() {
+    let (dir, input) = scratch("both");
+    let output = Command::new(env!("CARGO_BIN_EXE_undoc"))
+        .arg(&input)
+        .arg(dir.join("a"))
+        .arg("-o")
+        .arg(dir.join("b"))
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("cannot be used with"), "{stderr}");
 }
