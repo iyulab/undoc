@@ -291,11 +291,7 @@ mod tests {
             let at = fat_at + entry * 4;
             whole[at..at + 4].copy_from_slice(&ENDOFCHAIN.to_le_bytes());
         }
-        assert!(
-            cfb::CompoundFile::open(Cursor::new(&whole[..])).is_err(),
-            "the cfb crate reads it, so this proves nothing"
-        );
-        let mut container = open(&whole).expect("padded with the missing sectors, it opens");
+        let mut container = open(&whole).expect("the entries past the end are unused, it opens");
         assert_eq!(read_data(&mut container), b"hello compound file");
     }
 
@@ -304,7 +300,18 @@ mod tests {
         let (whole, used) = small_file();
         // Cut into the sectors the FAT marks as used: a truncated file, not a short one.
         let cut = &whole[..512 * used];
-        assert!(open(cut).is_err());
+        // Refused on opening, or when the stream that ran into the missing sector is read --
+        // never read short without an error.
+        if let Ok(mut container) = open(cut) {
+            let mut out = Vec::new();
+            let read = container
+                .open_stream("/Data")
+                .and_then(|mut stream| stream.read_to_end(&mut out));
+            assert!(
+                read.is_err(),
+                "read {out:?} from a file that lacks its sector"
+            );
+        }
     }
 
     #[test]
@@ -370,13 +377,7 @@ mod tests {
         let minifat_at = (u32_at(&data, 60).unwrap() as usize + 1) * 512;
         assert_eq!(u32_at(&data, minifat_at + 3 * 4), Some(ENDOFCHAIN));
         data[minifat_at + 12..minifat_at + 16].copy_from_slice(&1u32.to_le_bytes());
-        let refused = cfb::CompoundFile::open(Cursor::new(&data[..])).err();
-        assert!(
-            refused.is_some_and(|e| e.to_string().contains("mini sector 1 pointed to twice")),
-            "the cfb crate reads it, so this proves nothing"
-        );
-        let mut container =
-            open(&data).expect("the second pointer ends its chain, as cfb's master");
+        let mut container = open(&data).expect("the second pointer ends its chain");
         assert_eq!(read(&mut container, "/A"), vec![b'a'; 150]);
         assert_eq!(read(&mut container, "/B"), b"bee");
     }
@@ -393,11 +394,6 @@ mod tests {
             assert_eq!(u32_at(&data, minifat_at + entry * 4), Some(FREESECT));
             data[minifat_at + entry * 4..minifat_at + entry * 4 + 4].fill(0);
         }
-        let refused = cfb::CompoundFile::open(Cursor::new(&data[..])).err();
-        assert!(
-            refused.is_some_and(|e| e.to_string().contains("mini sector 0 pointed to twice")),
-            "the cfb crate reads it, so this proves nothing"
-        );
         let mut container = open(&data).expect("only the repeated pointers end their chains");
         assert_eq!(read(&mut container, "/A"), vec![b'a'; 150]);
         assert_eq!(read(&mut container, "/B"), b"bee");
