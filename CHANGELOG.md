@@ -40,8 +40,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   name, which stays `heading 1` ... `heading 9` while its ID may be localized; when no style of
   the chain sets an outline level, that name now gives the level, as the binary `.doc` reader
   already does by the built-in style identifier. An outline level set on the style still wins.
-- The error for a compound file whose directory cannot be read no longer has a run of spaces in
-  the middle of its message.
+- **The error for a compound file whose directory cannot be read says why, and no longer
+  suggests encryption.** It read `… — a legacy binary Office format (.doc/.xls/.ppt) or an ECMA-376
+  encrypted document`, with a run of spaces in the middle, and dropped what the compound-file reader
+  had found; a caller that looked for "encrypted" in the message asked for a password for a file
+  that has none. It now reads `OLE/CFB container whose directory could not be read: <reason>`. An
+  encrypted document is still reported with `ErrorKind::Encrypted`, which is reached only when the
+  directory was read.
 
 ## [0.31.0] - 2026-12-05
 

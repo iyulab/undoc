@@ -215,11 +215,11 @@ fn classify_cfb_container<R: Read + Seek>(reader: &mut R) -> Result<FormatType> 
     match crate::cfb_open::open_reader(&mut *reader) {
         Ok(container) => classify_opened_container(&container),
         // A CFB header whose directory will not parse. Still an Office container, still
-        // unopenable; guessing which kind would claim more than was established.
-        Err(_) => Err(Error::UnsupportedFormat(
-            "OLE/CFB container whose directory could not be read — a legacy binary Office format (.doc/.xls/.ppt) or an ECMA-376 encrypted document"
-                .to_string(),
-        )),
+        // unopenable; guessing which kind would claim more than was established -- so the
+        // message names neither, and says what the container reader found instead.
+        Err(e) => Err(Error::UnsupportedFormat(format!(
+            "OLE/CFB container whose directory could not be read: {e}"
+        ))),
     }
 }
 
@@ -561,6 +561,20 @@ mod tests {
         assert!(
             !message.contains("Word 97-2003"),
             "must not name a format it could not read: {message}"
+        );
+        // Nor encryption: a caller reading the message for it would ask for a password.
+        assert!(
+            !message.to_lowercase().contains("encrypt"),
+            "must not suggest encryption it could not see: {message}"
+        );
+        // What the container reader found is the one thing established; it is kept.
+        let cause = message
+            .split_once("could not be read: ")
+            .map(|(_, c)| c.trim())
+            .unwrap_or("");
+        assert!(
+            !cause.is_empty(),
+            "should carry the reader's finding: {message}"
         );
     }
 
