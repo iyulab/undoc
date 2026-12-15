@@ -14,12 +14,16 @@
 //! some writers leave where `FREESECT` belongs, are skipped), so opening a file takes memory in
 //! proportion to the file.
 
-use std::io::{Cursor, Read, Seek};
+#[cfg(any(test, feature = "doc", feature = "xls", feature = "ppt"))]
+use std::io::Cursor;
+use std::io::{Read, Seek};
 
 /// A compound file over borrowed bytes.
+#[cfg(any(test, feature = "doc", feature = "xls", feature = "ppt"))]
 pub(crate) type Container<'a> = cfb::CompoundFile<Cursor<&'a [u8]>>;
 
 /// Open the compound file in `data`.
+#[cfg(any(test, feature = "doc", feature = "xls", feature = "ppt"))]
 pub(crate) fn open(data: &[u8]) -> std::io::Result<Container<'_>> {
     open_reader(Cursor::new(data))
 }
