@@ -22,6 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **DOCX: symbol characters (`w:sym`) are text.** Symbol codes are read through Adobe's mapping, and the
   bullets, check boxes and arrows of Wingdings, Monotype Sorts and Zapf Dingbats as the characters Unicode has
   for them, in `.doc` files too. A code with no known character stays the private-use character Word stores.
+- **`cargo binstall undoc-cli` installs the release binary** instead of building from source: the package says where
+  each platform's archive is. (#17, @Retengart)
 
 ### Fixed
 
