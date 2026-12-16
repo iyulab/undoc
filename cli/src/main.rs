@@ -2,7 +2,6 @@
 //!
 //! A command-line tool for extracting content from DOCX, XLSX, and PPTX files.
 
-mod output;
 mod writer;
 
 use clap::{Parser, Subcommand, ValueEnum};
@@ -12,6 +11,7 @@ use std::io::{self, Write};
 use std::path::PathBuf;
 use undoc::render::{CleanupPreset, HeadingConfig, JsonFormat, RenderOptions, TableFallback};
 use unparser_shared::cli_update::{self, Tool, UpdateCheck};
+use unparser_shared::fs_path;
 use writer::{MultiFormatWriter, OutputFormat, StreamingWriter};
 
 /// The subdirectory `convert` extracts images into, relative to its output directory.
@@ -608,7 +608,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
 
             let doc = undoc::parse_file(&input)?;
 
-            output::create_dir_all(&output)?;
+            fs_path::create_dir_all(&output)?;
 
             let mut count = 0;
             for (id, resource) in &doc.resources {
@@ -617,7 +617,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                     .file_name()
                     .unwrap_or_else(|| std::ffi::OsStr::new(&raw));
                 let path = output.join(safe_name);
-                output::write(&path, &resource.data)?;
+                fs_path::write(&path, &resource.data)?;
                 count += 1;
             }
 
@@ -680,7 +680,7 @@ fn run_convert(p: ConvertParams<'_>) -> Result<(), Box<dyn std::error::Error>> {
         None => default_output_dir(p.input),
     };
 
-    output::create_dir_all(&output_dir)?;
+    fs_path::create_dir_all(&output_dir)?;
 
     let heading_config = HeadingConfig::default().with_default_style_mapping();
     let base = if p.lossless {
@@ -863,16 +863,16 @@ fn run_convert_streaming(
                     "png" | "jpg" | "jpeg" | "gif" | "bmp" | "tiff" | "tif" | "wmf" | "emf" | "svg"
                 );
                 if is_image {
-                    if let Err(e) = output::create_dir_all(&images_dir)
-                        .and_then(|()| output::write(images_dir.join(safe_name), &data))
+                    if let Err(e) = fs_path::create_dir_all(&images_dir)
+                        .and_then(|()| fs_path::write(images_dir.join(safe_name), &data))
                     {
                         write_error = Some(e);
                         return ControlFlow::Break(());
                     }
                     image_count += 1;
                 } else {
-                    if let Err(e) = output::create_dir_all(&media_dir)
-                        .and_then(|()| output::write(media_dir.join(safe_name), &data))
+                    if let Err(e) = fs_path::create_dir_all(&media_dir)
+                        .and_then(|()| fs_path::write(media_dir.join(safe_name), &data))
                     {
                         write_error = Some(e);
                         return ControlFlow::Break(());
@@ -917,12 +917,12 @@ fn extract_resources_to_dir(
                 .file_name()
                 .unwrap_or_else(|| std::ffi::OsStr::new(&raw));
             if resource.is_image() {
-                output::create_dir_all(&images_dir)?;
-                output::write(images_dir.join(safe_name), &resource.data)?;
+                fs_path::create_dir_all(&images_dir)?;
+                fs_path::write(images_dir.join(safe_name), &resource.data)?;
                 image_count += 1;
             } else {
-                output::create_dir_all(&media_dir)?;
-                output::write(media_dir.join(safe_name), &resource.data)?;
+                fs_path::create_dir_all(&media_dir)?;
+                fs_path::write(media_dir.join(safe_name), &resource.data)?;
                 media_count += 1;
             }
         }
@@ -953,10 +953,10 @@ fn run_tables(
             print!("{}", text.join("\r\n"));
         }
         Some(dir) => {
-            output::create_dir_all(dir)?;
+            fs_path::create_dir_all(dir)?;
             for (section, n, text) in &tables {
                 let name = format!("s{section}-t{n}.{extension}");
-                output::write(dir.join(&name), text)?;
+                fs_path::write(dir.join(&name), text)?;
                 println!("{} {}", "Extracted".green(), name);
             }
             println!(
@@ -972,7 +972,7 @@ fn run_tables(
 fn write_output(path: Option<&PathBuf>, content: &str) -> Result<(), Box<dyn std::error::Error>> {
     match path {
         Some(p) => {
-            output::write(p, content)?;
+            fs_path::write(p, content)?;
         }
         None => {
             let stdout = io::stdout();

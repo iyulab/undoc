@@ -15,6 +15,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of its block, as are the empty paragraphs between two such lines. A monospaced face alone still
   makes no block, nor does it count where it is the face of the document's default paragraph style.
 
+### Changed
+
+- **`unparser-shared` 0.13.** The errors that name the path they failed on come from its `fs_path`
+  module instead of a copy here; the messages are the same. `pulldown-cmark-to-cmark`, which the
+  `refine` pass writes with, goes from 22 to 23.
+
 ## [0.31.1] - 2026-12-15
 
 ### Added
