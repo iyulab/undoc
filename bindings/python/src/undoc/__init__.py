@@ -23,4 +23,4 @@ __all__ = [
     "parse_bytes",
     "version",
 ]
-__version__ = "0.31.1"
+__version__ = "0.32.0"
