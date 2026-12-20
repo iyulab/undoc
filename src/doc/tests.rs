@@ -93,6 +93,8 @@ struct Options {
     footnotes: Vec<&'static str>,
     /// The number format of the document's one list's levels (0 decimal, 0x17 bullet).
     list_nfc: u8,
+    /// The number text of every level of the list (`xst`), as UTF-16 units.
+    list_text: Vec<u16>,
     /// A `Data` stream, for inline pictures.
     data: Option<Vec<u8>>,
     /// Floating pictures.
@@ -370,7 +372,10 @@ fn build(paras: &[Para], opts: Options) -> Vec<u8> {
         lvlf[0..4].copy_from_slice(&1i32.to_le_bytes()); // iStartAt
         lvlf[4] = opts.list_nfc;
         table.extend_from_slice(&lvlf);
-        le16(&mut table, 0); // empty number text
+        le16(&mut table, opts.list_text.len() as u16); // the number text
+        for &unit in &opts.list_text {
+            le16(&mut table, unit);
+        }
     }
     let lfo_at = table.len();
     table.extend_from_slice(&1i32.to_le_bytes());
@@ -1029,6 +1034,46 @@ fn numbered_list_items_count_per_level() {
             ("Done.".into(), None),
         ]
     );
+}
+
+/// The markers of three items, two at the first level around one at the second.
+fn markers(nfc: u8, text: &[u16]) -> Vec<Option<String>> {
+    let doc = parse(
+        &[item("one", 0), item("deeper", 1), item("two", 0)],
+        Options {
+            list_nfc: nfc,
+            list_text: text.to_vec(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    doc.sections[0]
+        .content
+        .iter()
+        .filter_map(|block| match block {
+            Block::Paragraph(p) => p.list_info.clone(),
+            _ => None,
+        })
+        .map(|info| info.marker_text)
+        .collect()
+}
+
+#[test]
+fn an_item_carries_its_marker_as_word_shows_it() {
+    let some = |texts: [&str; 3]| texts.map(|t| Some(t.to_string())).to_vec();
+    // A unit below nine stands for the number of that level; the rest is text.
+    let clause: Vec<u16> = [0x0000].into_iter().chain(")".encode_utf16()).collect();
+    assert_eq!(markers(0x18, &clause), some(["가)", "가)", "나)"]));
+    let article: Vec<u16> = "제"
+        .encode_utf16()
+        .chain([0x0000])
+        .chain("조".encode_utf16())
+        .collect();
+    assert_eq!(markers(0x00, &article), some(["제1조", "제1조", "제2조"]));
+    let mark: Vec<u16> = "※".encode_utf16().collect();
+    assert_eq!(markers(0x17, &mark), some(["※", "※", "※"]));
+    // A format without a known text gives no marker, and the item its number.
+    assert_eq!(markers(0x2D, &clause), [None, None, None]);
 }
 
 #[test]

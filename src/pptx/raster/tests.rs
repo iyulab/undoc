@@ -788,7 +788,7 @@ fn a_picture_drawn_by_the_layout_or_master_is_painted() {
 
 #[test]
 fn numbers_are_written_in_their_scheme() {
-    use super::autonumber;
+    use super::super::bullets::autonumber_or_arabic as autonumber;
     for (scheme, n, expected) in [
         ("arabicPeriod", 3, "3."),
         ("arabicParenR", 10, "10)"),

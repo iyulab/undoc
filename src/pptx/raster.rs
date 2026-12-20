@@ -1733,7 +1733,9 @@ impl<'a> Painter<'a> {
                         // Numbers are drawn in the bullet font when the list names one, else
                         // in the paragraph's first run's face.
                         let style = first_style.clone().unwrap_or_else(|| base.clone());
-                        for ch in autonumber(&scheme, number.unwrap_or(1)).chars() {
+                        for ch in super::bullets::autonumber_or_arabic(&scheme, number.unwrap_or(1))
+                            .chars()
+                        {
                             let families = if wanted.is_empty() {
                                 self.families(&style, ch)
                             } else {
@@ -2421,119 +2423,6 @@ impl Numbering {
             }
         }
     }
-}
-
-/// `n` written in a DrawingML autonumber `scheme`. Schemes this does not know are written as
-/// `arabicPeriod`.
-fn autonumber(scheme: &str, n: u32) -> String {
-    const SUFFIXES: [(&str, &str, &str); 5] = [
-        ("ParenBoth", "(", ")"),
-        ("ParenR", "", ")"),
-        ("Period", "", "."),
-        ("Plain", "", ""),
-        ("Minus", "", "-"),
-    ];
-    let digits = |n: u32| n.to_string();
-    let fullwidth = |n: u32| {
-        n.to_string()
-            .chars()
-            .map(|c| char::from_u32(0xFF10 + (c as u32 - '0' as u32)).unwrap_or(c))
-            .collect::<String>()
-    };
-    let alpha = |n: u32, upper: bool| {
-        let letter = (b'a' + ((n - 1) % 26) as u8) as char;
-        let letter = if upper {
-            letter.to_ascii_uppercase()
-        } else {
-            letter
-        };
-        std::iter::repeat_n(letter, ((n - 1) / 26 + 1) as usize).collect::<String>()
-    };
-    let roman = |n: u32, upper: bool| {
-        const NUMERALS: [(u32, &str); 13] = [
-            (1000, "m"),
-            (900, "cm"),
-            (500, "d"),
-            (400, "cd"),
-            (100, "c"),
-            (90, "xc"),
-            (50, "l"),
-            (40, "xl"),
-            (10, "x"),
-            (9, "ix"),
-            (5, "v"),
-            (4, "iv"),
-            (1, "i"),
-        ];
-        let mut rest = n;
-        let mut out = String::new();
-        for (value, numeral) in NUMERALS {
-            while rest >= value {
-                out.push_str(numeral);
-                rest -= value;
-            }
-        }
-        if upper {
-            out.to_ascii_uppercase()
-        } else {
-            out
-        }
-    };
-    let cjk = |n: u32| {
-        const DIGITS: [char; 10] = ['〇', '一', '二', '三', '四', '五', '六', '七', '八', '九'];
-        match n {
-            0..=9 => DIGITS[n as usize].to_string(),
-            10..=99 => {
-                let (tens, ones) = (n / 10, n % 10);
-                let mut out = String::new();
-                if tens > 1 {
-                    out.push(DIGITS[tens as usize]);
-                }
-                out.push('十');
-                if ones > 0 {
-                    out.push(DIGITS[ones as usize]);
-                }
-                out
-            }
-            _ => n.to_string(),
-        }
-    };
-    let circled = |n: u32, black: bool| {
-        match (n, black) {
-            (1..=20, false) => char::from_u32(0x2460 + n - 1).map(String::from),
-            (1..=10, true) => char::from_u32(0x2776 + n - 1).map(String::from),
-            (11..=20, true) => char::from_u32(0x24EB + n - 11).map(String::from),
-            _ => None,
-        }
-        .unwrap_or_else(|| n.to_string())
-    };
-
-    match scheme {
-        "circleNumDbPlain" | "circleNumWdWhitePlain" => return circled(n, false),
-        "circleNumWdBlackPlain" => return circled(n, true),
-        "arabicDbPlain" => return fullwidth(n),
-        "arabicDbPeriod" => return format!("{}．", fullwidth(n)),
-        "ea1JpnKorPlain" | "ea1ChsPlain" | "ea1ChtPlain" => return cjk(n),
-        "ea1JpnKorPeriod" => return format!("{}．", cjk(n)),
-        "ea1ChsPeriod" | "ea1ChtPeriod" => return format!("{}、", cjk(n)),
-        _ => {}
-    }
-    let (kind, rest) = ["alphaLc", "alphaUc", "romanLc", "romanUc", "arabic"]
-        .iter()
-        .find_map(|k| scheme.strip_prefix(k).map(|r| (*k, r)))
-        .unwrap_or(("arabic", "Period"));
-    let body = match kind {
-        "alphaLc" => alpha(n, false),
-        "alphaUc" => alpha(n, true),
-        "romanLc" => roman(n, false),
-        "romanUc" => roman(n, true),
-        _ => digits(n),
-    };
-    let (open, close) = SUFFIXES
-        .iter()
-        .find(|(name, _, _)| rest.ends_with(name))
-        .map_or(("", "."), |(_, o, c)| (*o, *c));
-    format!("{open}{body}{close}")
 }
 
 /// A picture as pixels: PNG and JPEG; anything else (EMF, WMF, TIFF, …) is not decoded.

@@ -16,6 +16,7 @@
 //! # Ok::<(), undoc::Error>(())
 //! ```
 
+mod math;
 mod numbering;
 mod parser;
 pub(crate) mod styles;

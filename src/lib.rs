@@ -82,6 +82,10 @@ mod xmlns;
 
 #[cfg(any(feature = "docx", feature = "doc"))]
 mod fields;
+#[cfg(any(feature = "docx", feature = "doc", feature = "pptx"))]
+mod number_format;
+#[cfg(any(feature = "docx", feature = "doc"))]
+mod symbol_font;
 
 #[cfg(feature = "docx")]
 pub mod docx;

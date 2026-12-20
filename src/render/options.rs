@@ -1,6 +1,7 @@
 //! Rendering options configuration.
 
 use super::heading_analyzer::HeadingConfig;
+use crate::model::{RevisionType, TextRun};
 
 /// How to render complex tables.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -322,6 +323,15 @@ impl RenderOptions {
     pub fn with_heading_config(mut self, config: HeadingConfig) -> Self {
         self.heading_config = Some(config);
         self
+    }
+
+    /// Whether a run is part of the text under [`Self::revision_handling`].
+    pub(crate) fn shows_run(&self, run: &TextRun) -> bool {
+        !matches!(
+            (run.revision, &self.revision_handling),
+            (RevisionType::Deleted, RevisionHandling::AcceptAll)
+                | (RevisionType::Inserted, RevisionHandling::RejectAll)
+        )
     }
 
     /// Set how to handle tracked changes (revisions).

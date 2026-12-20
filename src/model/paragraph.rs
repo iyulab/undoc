@@ -94,6 +94,11 @@ pub struct ListInfo {
     /// Item number (for numbered lists)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub number: Option<u32>,
+    /// The marker as the document shows it: the number in its format with the text around it
+    /// (`제1조`, `가)`, `(iv)`, `1.2`), or the bullet's character (`※`, `•`). `None` where it is
+    /// not known -- a picture bullet, a number format or a symbol font without a known text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub marker_text: Option<String>,
     /// The picture that marks each item of a picture-bulleted list: the id of an image
     /// resource. The list renders as a plain bullet list; this keeps the marker image
     /// traceable to the items that show it.
@@ -410,12 +415,19 @@ impl Paragraph {
 
     /// Get the plain text content.
     pub fn plain_text(&self) -> String {
+        self.text_of(|run| run.revision != RevisionType::Deleted)
+    }
+
+    /// The text of the runs `shown` accepts; the breaks of the others stay.
+    pub(crate) fn text_of(&self, shown: impl Fn(&TextRun) -> bool) -> String {
         let mut text = String::new();
 
         for run in &self.runs {
-            text.push_str(&run.text);
-            if let Some(label) = &run.note {
-                text.push_str(&format!("[^{label}]"));
+            if shown(run) {
+                text.push_str(&run.text);
+                if let Some(label) = &run.note {
+                    text.push_str(&format!("[^{label}]"));
+                }
             }
             if run.line_break {
                 text.push('\n');

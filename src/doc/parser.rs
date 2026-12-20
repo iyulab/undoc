@@ -6,10 +6,10 @@ use std::io::Read;
 use super::chars::{self, CharProps, ChpxIndex};
 use super::fib;
 use super::fib::FcLcb;
+use super::fonts;
 use super::lists::{self, ListCounter, ListTable};
 use super::props::{self, PapxIndex, ParaProps, StyleInfo, VertMerge};
 use super::shapes::{self, Drawing};
-use super::symbol;
 use super::text::{self, DocChar};
 use super::word6;
 use crate::detect::FormatType;
@@ -123,7 +123,7 @@ impl DocParser {
         let papx = props::read_papx(&word_document, &table, fib.plcf_bte_papx)?;
         let chpx = chars::read_chpx(&word_document, &table, fib.plcf_bte_chpx)?;
         let styles = props::read_styles(&table, fib.stshf);
-        let fonts = symbol::read_font_names(&table, fib.sttbf_ffn);
+        let fonts = fonts::read_font_names(&table, fib.sttbf_ffn);
         let list_table = lists::read_lists(&table, fib.plf_lst, fib.plf_lfo);
 
         // Floating pictures: the shapes of the main drawing, anchored by drawn-object characters.
@@ -518,7 +518,10 @@ impl<'a> Assembler<'a> {
             _ => props
                 .symbol
                 .and_then(|(font, code)| {
-                    symbol::resolve(self.fonts.get(font as usize).map(String::as_str), code)
+                    crate::symbol_font::resolve(
+                        self.fonts.get(font as usize).map(String::as_str),
+                        code,
+                    )
                 })
                 .unwrap_or(ch),
         });
@@ -602,6 +605,12 @@ impl<'a> Assembler<'a> {
                     list_type: level.kind,
                     level: props.ilvl,
                     number: (level.kind == ListType::Numbered).then_some(number),
+                    marker_text: self.lists.marker_text(
+                        &self.counter,
+                        self.fonts,
+                        level.lsid,
+                        props.ilvl,
+                    ),
                     marker_image: None,
                 });
             }

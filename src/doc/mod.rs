@@ -20,12 +20,12 @@
 
 mod chars;
 mod fib;
+mod fonts;
 mod lists;
 mod parser;
 mod pictures;
 mod props;
 mod shapes;
-mod symbol;
 mod text;
 mod word6;
 

@@ -7,8 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **A list item carries its marker as the document shows it: `list_info.marker_text`.** In Word documents
+  it is the level's text with each number in its own format — `제1조`, `가)`, `1.2.ii`, `※` — following
+  ECMA-376 17.9 and, where Word departs from it, what Word does (`ganada` starts over after 하).
+  `w:lvlOverride`, `w:startOverride`, `w:lvlRestart` and `w:isLgl` count, and lists sharing one abstract
+  definition number on together unless one starts over. `.doc` files read the same from their list tables, and
+  slides from their autonumber scheme. The field is absent where the text is not known: a picture bullet, a
+  number format or a symbol font without a known mapping. Plain text, and Markdown table cells, write a number
+  as it is shown (`가) `); Markdown lists stay `1.`.
+- **DOCX: equations are text.** `m:oMath` is written on one line in linear form (Unicode Technical Note 28):
+  `x^2`, `(a+b)/2`, `∑_(i=1)^n i`. It was dropped.
+- **DOCX: symbol characters (`w:sym`) are text.** Symbol codes are read through Adobe's mapping, and the
+  bullets, check boxes and arrows of Wingdings, Monotype Sorts and Zapf Dingbats as the characters Unicode has
+  for them, in `.doc` files too. A code with no known character stays the private-use character Word stores.
+
 ### Fixed
 
+- **DOCX: every number format makes a numbered list.** Formats other than decimal, letters and Roman numerals
+  (`ganada`, `decimalEnclosedCircle`, `koreanDigital`, …) were read as bullets.
+- **DOCX: text moved away is no longer text of the document.** `w:moveFrom` is a deletion and `w:moveTo` an
+  insertion, so moved text reads once, and a paragraph moved or deleted whole uses up no list number.
+- **DOCX: `ShowMarkup` and `RejectAll` show deleted text.** `w:delText` was never read. JSON now holds such
+  runs with `"revision": "deleted"`.
+- **Plain text leaves deleted text out, and follows `revision_handling`.** It held the deleted text of `.doc` files.
 - **DOCX: a code listing only some of whose lines carry a code style is one block.** In a listing typed
   in a monospaced face, a line styled `HTML Preformatted` was fenced by itself and the lines around it
   were paragraphs. A line set in a monospaced face throughout, next to a code paragraph, is now a line

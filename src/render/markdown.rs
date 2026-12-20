@@ -702,12 +702,7 @@ fn render_paragraph_in(
 fn code_text(para: &Paragraph, options: &RenderOptions) -> String {
     let mut text = String::new();
     for run in &para.runs {
-        let hidden = matches!(
-            (&run.revision, &options.revision_handling),
-            (RevisionType::Deleted, RevisionHandling::AcceptAll)
-                | (RevisionType::Inserted, RevisionHandling::RejectAll)
-        );
-        if !hidden {
+        if options.shows_run(run) {
             text.push_str(&run.text);
         }
         if ends_a_line(run) {
@@ -943,19 +938,9 @@ fn render_run(
     before: Option<char>,
     after: Option<char>,
 ) -> String {
-    // Handle tracked changes based on revision_handling option
-    match (&run.revision, &options.revision_handling) {
-        // AcceptAll: show inserted text, hide deleted text
-        (RevisionType::Deleted, RevisionHandling::AcceptAll) => {
-            // Hidden text still yields its break marker, if any.
-            return break_marker(run, options).to_string();
-        }
-        // RejectAll: show deleted text, hide inserted text
-        (RevisionType::Inserted, RevisionHandling::RejectAll) => {
-            return break_marker(run, options).to_string();
-        }
-        // ShowMarkup or normal text: continue with rendering
-        _ => {}
+    if !options.shows_run(run) {
+        // Hidden text still yields its break marker, if any.
+        return break_marker(run, options).to_string();
     }
 
     if let Some(label) = &run.note {
@@ -1214,8 +1199,11 @@ fn render_cell_content(
                         para_text.insert_str(0, &format!("{} ", options.list_marker));
                     }
                     crate::model::ListType::Numbered => {
-                        let number = list_info.number.unwrap_or(1);
-                        para_text.insert_str(0, &format!("{number}. "));
+                        let marker = match &list_info.marker_text {
+                            Some(marker) => format!("{marker} "),
+                            None => format!("{}. ", list_info.number.unwrap_or(1)),
+                        };
+                        para_text.insert_str(0, &marker);
                     }
                     crate::model::ListType::None => {}
                 }
@@ -1635,6 +1623,7 @@ mod tests {
             level: 0,
             number: None,
             marker_image: None,
+            marker_text: None,
         });
         assert_eq!(render(&item), "- 1\\. inside an item");
 
@@ -2200,6 +2189,7 @@ mod tests {
                 level: 0,
                 number: None,
                 marker_image: None,
+                marker_text: None,
             });
             p
         };
@@ -2235,6 +2225,7 @@ mod tests {
                 level,
                 number,
                 marker_image: None,
+                marker_text: None,
             });
             p
         };
@@ -2274,6 +2265,7 @@ mod tests {
             level: 2,
             number: None,
             marker_image: None,
+            marker_text: None,
         });
         let mut doc = Document::new();
         let mut section = Section::new(0);
@@ -3196,6 +3188,7 @@ mod tests {
             level: 0,
             number: None,
             marker_image: None,
+            marker_text: None,
             list_type: ListType::Bullet,
         });
 

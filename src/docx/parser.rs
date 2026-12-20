@@ -11,6 +11,9 @@ use crate::model::{
     VerticalAlignment,
 };
 
+use crate::symbol_font;
+
+use super::math::MathReader;
 use super::numbering::NumberingMap;
 use super::styles::StyleMap;
 
@@ -619,8 +622,13 @@ impl DocxParser {
         let mut in_instr_text = false; // Track w:instrText elements (field codes to skip)
         let mut in_drawing = false; // Track w:drawing elements for images
         let mut in_pict = false; // Track w:pict/w:object elements for VML images
-        let mut in_ins = false; // Track w:ins elements (tracked changes - insertions)
-        let mut in_del = false; // Track w:del elements (tracked changes - deletions)
+                                 // The tracked changes open around the text being read, innermost last. Text moved away is
+                                 // a deletion where it was, and text moved here an insertion where it is.
+        let mut revisions: Vec<RevisionType> = Vec::new();
+        let mut mark_removed = false; // The paragraph mark itself is deleted or moved away
+        let mut math = MathReader::default();
+        // In an `m:oMathPara`: whether an equation of it has been read.
+        let mut math_para: Option<bool> = None;
         let mut txbx_content_depth: u32 = 0; // Track w:txbxContent nesting (suppress text capture)
         let mut mc_fallback_depth: u32 = 0; // Track mc:Fallback nesting (skip entirely)
                                             // What each run starts from: the paragraph style's run properties, once `w:pStyle` is read.
@@ -649,6 +657,17 @@ impl DocxParser {
                     }
                     _ if mc_fallback_depth > 0 => {} // Skip everything inside mc:Fallback
                     _ if txbx_content_depth > 0 => {} // Skip everything inside w:txbxContent
+                    "m:oMathPara" => math_para = Some(false),
+                    "m:oMath" if !math.is_open() => {
+                        // Equations of one display block stand on lines of their own.
+                        if math_para == Some(true) {
+                            if let Some(last) = para.runs.last_mut() {
+                                last.line_break = true;
+                            }
+                        }
+                        math.start(e);
+                    }
+                    _ if math.is_open() => math.start(e),
                     "w:pPr" => in_ppr = true,
                     "w:rPr" => in_rpr = true,
                     "w:r" => {
@@ -658,7 +677,7 @@ impl DocxParser {
                             current_style = current_style.in_link();
                         }
                     }
-                    "w:t" => in_text = true,
+                    "w:t" | "w:delText" => in_text = true,
                     "w:instrText" => in_instr_text = true,
                     "w:fldSimple" => {
                         fields.push(WordField {
@@ -683,10 +702,8 @@ impl DocxParser {
                     "a:blip" if in_drawing => {
                         para.images.extend(blip_image(e, &current_image_alt));
                     }
-                    // Tracked changes - insertions
-                    "w:ins" => in_ins = true,
-                    // Tracked changes - deletions
-                    "w:del" => in_del = true,
+                    "w:ins" | "w:moveTo" => revisions.push(RevisionType::Inserted),
+                    "w:del" | "w:moveFrom" => revisions.push(RevisionType::Deleted),
                     "w:hyperlink" => {
                         link_element = Some(
                             get_attr(e, "r:id")
@@ -697,6 +714,7 @@ impl DocxParser {
                     }
                     _ => {}
                 },
+                Ok(quick_xml::events::Event::Empty(ref e)) if math.is_open() => math.empty(e),
                 Ok(quick_xml::events::Event::Empty(ref e)) => match e.name().as_ref() {
                     _ if mc_fallback_depth > 0 || txbx_content_depth > 0 => {} // Skip
                     // A complex field: `begin`, its instruction, `separate`, its result, `end`.
@@ -847,13 +865,7 @@ impl DocxParser {
                         }
 
                         // Compute current revision type
-                        let current_revision = if in_del {
-                            RevisionType::Deleted
-                        } else if in_ins {
-                            RevisionType::Inserted
-                        } else {
-                            RevisionType::None
-                        };
+                        let revision = current_revision(&revisions);
 
                         if is_page_break {
                             // Page break - mark run with page_break flag
@@ -866,7 +878,7 @@ impl DocxParser {
                                     hyperlink: None,
                                     line_break: false,
                                     page_break: true,
-                                    revision: current_revision,
+                                    revision,
                                     note: None,
                                 });
                             }
@@ -881,28 +893,37 @@ impl DocxParser {
                                     hyperlink: None,
                                     line_break: true,
                                     page_break: false,
-                                    revision: current_revision,
+                                    revision,
                                     note: None,
                                 });
                             }
                         }
                     }
+                    // A character of a symbol font, named by its code in that font
+                    "w:sym" if in_run => {
+                        if let Some(symbol) = symbol_character(e) {
+                            para.runs.push(TextRun {
+                                text: symbol.to_string(),
+                                style: current_style.clone(),
+                                hyperlink: current_hyperlink.clone(),
+                                line_break: false,
+                                page_break: false,
+                                revision: current_revision(&revisions),
+                                note: None,
+                            });
+                        }
+                    }
+                    "w:del" | "w:moveFrom" if in_ppr && in_rpr => mark_removed = true,
                     // Tab character handling - convert <w:tab/> to tab character
                     "w:tab" if in_run => {
-                        let current_revision = if in_del {
-                            RevisionType::Deleted
-                        } else if in_ins {
-                            RevisionType::Inserted
-                        } else {
-                            RevisionType::None
-                        };
+                        let revision = current_revision(&revisions);
                         para.runs.push(TextRun {
                             text: "\t".to_string(),
                             style: current_style.clone(),
                             hyperlink: current_hyperlink.clone(),
                             line_break: false,
                             page_break: false,
-                            revision: current_revision,
+                            revision,
                             note: None,
                         });
                     }
@@ -911,78 +932,54 @@ impl DocxParser {
                         if let Some(last_run) = para.runs.last_mut() {
                             last_run.line_break = true;
                         } else {
-                            let current_revision = if in_del {
-                                RevisionType::Deleted
-                            } else if in_ins {
-                                RevisionType::Inserted
-                            } else {
-                                RevisionType::None
-                            };
+                            let revision = current_revision(&revisions);
                             para.runs.push(TextRun {
                                 text: String::new(),
                                 style: current_style.clone(),
                                 hyperlink: None,
                                 line_break: true,
                                 page_break: false,
-                                revision: current_revision,
+                                revision,
                                 note: None,
                             });
                         }
                     }
                     // Non-breaking hyphen handling
                     "w:noBreakHyphen" if in_run => {
-                        let current_revision = if in_del {
-                            RevisionType::Deleted
-                        } else if in_ins {
-                            RevisionType::Inserted
-                        } else {
-                            RevisionType::None
-                        };
+                        let revision = current_revision(&revisions);
                         para.runs.push(TextRun {
                             text: "\u{2011}".to_string(), // Non-breaking hyphen Unicode
                             style: current_style.clone(),
                             hyperlink: current_hyperlink.clone(),
                             line_break: false,
                             page_break: false,
-                            revision: current_revision,
+                            revision,
                             note: None,
                         });
                     }
                     // Soft hyphen handling (optional hyphen, usually invisible)
                     "w:softHyphen" if in_run => {
-                        let current_revision = if in_del {
-                            RevisionType::Deleted
-                        } else if in_ins {
-                            RevisionType::Inserted
-                        } else {
-                            RevisionType::None
-                        };
+                        let revision = current_revision(&revisions);
                         para.runs.push(TextRun {
                             text: "\u{00AD}".to_string(), // Soft hyphen Unicode
                             style: current_style.clone(),
                             hyperlink: current_hyperlink.clone(),
                             line_break: false,
                             page_break: false,
-                            revision: current_revision,
+                            revision,
                             note: None,
                         });
                     }
                     // Non-breaking space handling
                     "w:noBreakSpace" if in_run => {
-                        let current_revision = if in_del {
-                            RevisionType::Deleted
-                        } else if in_ins {
-                            RevisionType::Inserted
-                        } else {
-                            RevisionType::None
-                        };
+                        let revision = current_revision(&revisions);
                         para.runs.push(TextRun {
                             text: "\u{00A0}".to_string(), // Non-breaking space Unicode
                             style: current_style.clone(),
                             hyperlink: current_hyperlink.clone(),
                             line_break: false,
                             page_break: false,
-                            revision: current_revision,
+                            revision,
                             note: None,
                         });
                     }
@@ -1012,6 +1009,12 @@ impl DocxParser {
                     }
                     _ => {}
                 },
+                Ok(quick_xml::events::Event::Text(ref e)) if math.is_open() => {
+                    math.text(&crate::decode::decode_text_lossy(e));
+                }
+                Ok(quick_xml::events::Event::GeneralRef(ref e)) if math.is_open() => {
+                    math.text(&crate::decode::resolve_general_ref(e));
+                }
                 // A field's instruction: read, never shown.
                 Ok(quick_xml::events::Event::Text(ref e))
                     if in_instr_text && mc_fallback_depth == 0 && txbx_content_depth == 0 =>
@@ -1033,20 +1036,14 @@ impl DocxParser {
                     // Also skip text inside mc:Fallback and w:txbxContent (extracted separately)
                     let text = crate::decode::decode_text_lossy(e);
                     if !text.is_empty() {
-                        let current_revision = if in_del {
-                            RevisionType::Deleted
-                        } else if in_ins {
-                            RevisionType::Inserted
-                        } else {
-                            RevisionType::None
-                        };
+                        let revision = current_revision(&revisions);
                         let run = TextRun {
                             text,
                             style: current_style.clone(),
                             hyperlink: current_hyperlink.clone(),
                             line_break: false,
                             page_break: false,
-                            revision: current_revision,
+                            revision,
                             note: None,
                         };
                         para.runs.push(run);
@@ -1064,20 +1061,14 @@ impl DocxParser {
                 {
                     let text = crate::decode::resolve_general_ref(e);
                     if !text.is_empty() {
-                        let current_revision = if in_del {
-                            RevisionType::Deleted
-                        } else if in_ins {
-                            RevisionType::Inserted
-                        } else {
-                            RevisionType::None
-                        };
+                        let revision = current_revision(&revisions);
                         let run = TextRun {
                             text,
                             style: current_style.clone(),
                             hyperlink: current_hyperlink.clone(),
                             line_break: false,
                             page_break: false,
-                            revision: current_revision,
+                            revision,
                             note: None,
                         };
                         para.runs.push(run);
@@ -1091,6 +1082,21 @@ impl DocxParser {
                         txbx_content_depth -= 1;
                     }
                     _ if mc_fallback_depth > 0 || txbx_content_depth > 0 => {} // Skip
+                    _ if math.is_open() => {
+                        if let Some(text) = math.end().filter(|text| !text.is_empty()) {
+                            para.runs.push(TextRun {
+                                text,
+                                style: run_base.clone(),
+                                hyperlink: current_hyperlink.clone(),
+                                line_break: false,
+                                page_break: false,
+                                revision: current_revision(&revisions),
+                                note: None,
+                            });
+                            math_para = math_para.map(|_| true);
+                        }
+                    }
+                    "m:oMathPara" => math_para = None,
                     "w:pPr" => in_ppr = false,
                     "w:rPr" => {
                         in_rpr = false;
@@ -1101,7 +1107,7 @@ impl DocxParser {
                         }
                     }
                     "w:r" => in_run = false,
-                    "w:t" => in_text = false,
+                    "w:t" | "w:delText" => in_text = false,
                     "w:instrText" => in_instr_text = false,
                     "w:hyperlink" => {
                         link_element = None;
@@ -1116,8 +1122,9 @@ impl DocxParser {
                         current_image_alt = None;
                     }
                     "w:pict" | "w:object" => in_pict = false,
-                    "w:ins" => in_ins = false,
-                    "w:del" => in_del = false,
+                    "w:ins" | "w:moveTo" | "w:del" | "w:moveFrom" => {
+                        revisions.pop();
+                    }
                     _ => {}
                 },
                 Ok(quick_xml::events::Event::Eof) => break,
@@ -1128,7 +1135,16 @@ impl DocxParser {
         }
 
         // Parse numbering (list info)
-        para.list_info = self.parse_list_info(xml);
+        // A paragraph taken out whole, mark and all, is no item: it neither has a number nor
+        // uses one up.
+        let removed = mark_removed
+            && para
+                .runs
+                .iter()
+                .all(|run| run.revision == RevisionType::Deleted);
+        if !removed {
+            para.list_info = self.parse_list_info(xml);
+        }
         para.code_block = is_code_paragraph(&self.styles, &para);
 
         Ok(para)
@@ -1297,15 +1313,12 @@ impl DocxParser {
         }
 
         if let Some(ref nid) = num_id {
-            if let Some((list_type, number)) = self.numbering.get_list_info(nid, level) {
+            if let Some(item) = self.numbering.next_item(nid, level) {
                 return Some(ListInfo {
-                    list_type,
+                    list_type: item.list_type,
                     level,
-                    number: if list_type == ListType::Numbered {
-                        Some(number)
-                    } else {
-                        None
-                    },
+                    number: (item.list_type == ListType::Numbered).then_some(item.number),
+                    marker_text: item.marker_text,
                     marker_image: None,
                 });
             }
@@ -1890,6 +1903,22 @@ fn apply_run_props(props: &crate::docx::styles::RunProps, style: &mut TextStyle)
     }
 }
 
+/// The revision text under the open tracked changes is part of. Inserted text that was then
+/// deleted is deleted.
+fn current_revision(open: &[RevisionType]) -> RevisionType {
+    if open.contains(&RevisionType::Deleted) {
+        RevisionType::Deleted
+    } else {
+        open.last().copied().unwrap_or_default()
+    }
+}
+
+/// The character a `w:sym` shows: its hexadecimal code read through the font it names.
+fn symbol_character(e: &quick_xml::events::BytesStart) -> Option<char> {
+    let code = u16::from_str_radix(&get_attr(e, "w:char")?, 16).ok()?;
+    symbol_font::resolve(get_attr(e, "w:font").as_deref(), code)
+}
+
 /// Parse footnotes.xml or endnotes.xml into a map of id → plain text.
 ///
 /// `note_tag` should be `"w:footnote"` or `"w:endnote"`.
@@ -1904,6 +1933,8 @@ fn parse_notes_xml(xml: &str, note_tag: &str) -> HashMap<String, String> {
     let mut current_text = String::new();
     let mut in_note = false;
     let mut in_text = false;
+    let mut removed: u32 = 0; // Inside text moved away or deleted
+    let mut math = MathReader::default();
 
     loop {
         match reader.read_event_into(&mut buf) {
@@ -1935,9 +1966,27 @@ fn parse_notes_xml(xml: &str, note_tag: &str) -> HashMap<String, String> {
                         current_id = Some(id_val);
                         current_text.clear();
                     }
-                } else if in_note && e.name().as_ref() == "w:t" {
-                    in_text = true;
+                } else if in_note {
+                    match e.name().as_ref() {
+                        _ if math.is_open() => math.start(e),
+                        "m:oMath" => math.start(e),
+                        "w:del" | "w:moveFrom" => removed += 1,
+                        "w:t" => in_text = removed == 0,
+                        _ => {}
+                    }
                 }
+            }
+            Ok(quick_xml::events::Event::Empty(ref e)) if math.is_open() => math.empty(e),
+            Ok(quick_xml::events::Event::Empty(ref e))
+                if in_note && removed == 0 && e.name().as_ref() == "w:sym" =>
+            {
+                current_text.extend(symbol_character(e));
+            }
+            Ok(quick_xml::events::Event::Text(ref e)) if math.is_open() => {
+                math.text(&crate::decode::decode_text_lossy(e));
+            }
+            Ok(quick_xml::events::Event::GeneralRef(ref e)) if math.is_open() => {
+                math.text(&crate::decode::resolve_general_ref(e));
             }
             Ok(quick_xml::events::Event::Text(ref e)) if in_note && in_text => {
                 current_text.push_str(&crate::decode::decode_text_lossy(e));
@@ -1956,8 +2005,16 @@ fn parse_notes_xml(xml: &str, note_tag: &str) -> HashMap<String, String> {
                         }
                         in_note = false;
                     }
-                } else if e.name().as_ref() == "w:t" {
-                    in_text = false;
+                } else if math.is_open() {
+                    if let Some(text) = math.end().filter(|_| removed == 0) {
+                        current_text.push_str(&text);
+                    }
+                } else {
+                    match e.name().as_ref() {
+                        "w:t" => in_text = false,
+                        "w:del" | "w:moveFrom" => removed = removed.saturating_sub(1),
+                        _ => {}
+                    }
                 }
             }
             Ok(quick_xml::events::Event::Eof) => break,

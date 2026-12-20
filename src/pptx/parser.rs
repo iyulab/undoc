@@ -1,6 +1,6 @@
 //! PPTX parser implementation.
 
-use super::bullets::{text_marker, InheritedBullets, Marker};
+use super::bullets::{autonumber, text_marker, InheritedBullets, Marker};
 use crate::charts;
 use crate::container::OoxmlContainer;
 use crate::error::Result;
@@ -1626,11 +1626,12 @@ impl Numbering {
         for deeper in &mut self.levels[at + 1..] {
             *deeper = None;
         }
-        let info = |list_type, number, marker_image| ListInfo {
+        let info = |list_type, number, marker_text| ListInfo {
             list_type,
             level,
             number,
-            marker_image,
+            marker_text,
+            marker_image: None,
         };
         match marker {
             None => {
@@ -1639,19 +1640,23 @@ impl Numbering {
             }
             Some(Marker::Image(file)) => {
                 self.levels[at] = None;
-                Some(info(ListType::Bullet, None, Some(file)))
+                Some(ListInfo {
+                    marker_image: Some(file),
+                    ..info(ListType::Bullet, None, None)
+                })
             }
-            Some(Marker::Char) => {
+            Some(Marker::Char(shown)) => {
                 self.levels[at] = None;
-                Some(info(ListType::Bullet, None, None))
+                Some(info(ListType::Bullet, None, shown.map(String::from)))
             }
             Some(Marker::Number { scheme, start_at }) => {
                 let number = match &self.levels[at] {
                     Some((s, start, last)) if *s == scheme && *start == start_at => last + 1,
                     _ => start_at,
                 };
+                let shown = autonumber(&scheme, number);
                 self.levels[at] = Some((scheme, start_at, number));
-                Some(info(ListType::Numbered, Some(number), None))
+                Some(info(ListType::Numbered, Some(number), shown))
             }
         }
     }

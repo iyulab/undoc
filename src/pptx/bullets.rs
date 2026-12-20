@@ -12,6 +12,7 @@ use std::collections::HashMap;
 use quick_xml::events::{BytesStart, Event};
 
 use crate::container::OoxmlContainer;
+use crate::number_format::format_number;
 
 /// What marks the paragraphs of a list level.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,8 +20,9 @@ pub(super) enum Marker {
     /// A picture: the package path of the image where it was inherited, the media file name
     /// where a slide states it.
     Image(String),
-    /// A character; which one is a matter of typography, not content.
-    Char,
+    /// A character, where it is known without the font it is set in: a symbol font's bullets
+    /// are stored as letters and punctuation that its glyphs do not look like.
+    Char(Option<char>),
     /// Automatic numbers: the numbering scheme (`type`, e.g. `arabicPeriod`) and the number the
     /// first paragraph takes.
     Number { scheme: String, start_at: u32 },
@@ -34,13 +36,65 @@ pub(super) type BulletLevels = HashMap<u8, Option<Marker>>;
 /// (`a:buNone` states no marker).
 pub(super) fn text_marker(name: &str, e: &BytesStart<'_>) -> Option<Marker> {
     match name {
-        "buChar" => Some(Marker::Char),
+        "buChar" => Some(Marker::Char(attr(e, "char").and_then(|text| {
+            text.chars().next().filter(|&c| {
+                matches!(c, '-' | '*' | '+')
+                    || (c > '\u{FF}' && !('\u{E000}'..='\u{F8FF}').contains(&c))
+            })
+        }))),
         "buAutoNum" => Some(Marker::Number {
             scheme: attr(e, "type").unwrap_or_else(|| "arabicPeriod".into()),
             start_at: attr(e, "startAt").and_then(|v| v.parse().ok()).unwrap_or(1),
         }),
         _ => None,
     }
+}
+
+/// The text of number `n` in an `a:buAutoNum` numbering scheme (`ST_TextAutonumberScheme`).
+/// `None` for a scheme whose characters are not known here.
+pub(super) fn autonumber(scheme: &str, n: u32) -> Option<String> {
+    const SUFFIXES: [(&str, &str, &str); 5] = [
+        ("ParenBoth", "(", ")"),
+        ("ParenR", "", ")"),
+        ("Period", "", "."),
+        ("Plain", "", ""),
+        ("Minus", "", "-"),
+    ];
+    let full = |format: &str, close: &str| Some(format_number(format, n)? + close);
+    match scheme {
+        "circleNumDbPlain" | "circleNumWdWhitePlain" => return full("decimalEnclosedCircle", ""),
+        "circleNumWdBlackPlain" => {
+            return match n {
+                1..=10 => char::from_u32(0x2776 + n - 1),
+                11..=20 => char::from_u32(0x24EB + n - 11),
+                _ => None,
+            }
+            .map_or_else(|| Some(n.to_string()), |c| Some(c.to_string()));
+        }
+        "arabicDbPlain" => return full("decimalFullWidth", ""),
+        "arabicDbPeriod" => return full("decimalFullWidth", "．"),
+        "ea1JpnKorPlain" | "ea1ChsPlain" | "ea1ChtPlain" => return full("japaneseCounting", ""),
+        "ea1JpnKorPeriod" => return full("japaneseCounting", "．"),
+        "ea1ChsPeriod" | "ea1ChtPeriod" => return full("japaneseCounting", "、"),
+        _ => {}
+    }
+    let (format, rest) = [
+        ("alphaLc", "lowerLetter"),
+        ("alphaUc", "upperLetter"),
+        ("romanLc", "lowerRoman"),
+        ("romanUc", "upperRoman"),
+        ("arabic", "decimal"),
+    ]
+    .iter()
+    .find_map(|(prefix, format)| scheme.strip_prefix(prefix).map(|rest| (*format, rest)))?;
+    let (_, open, close) = SUFFIXES.iter().find(|(name, _, _)| *name == rest)?;
+    Some(format!("{open}{}{close}", format_number(format, n)?))
+}
+
+/// [`autonumber`], drawn as an arabic number and a period where the scheme is not known.
+#[cfg(feature = "raster")]
+pub(super) fn autonumber_or_arabic(scheme: &str, n: u32) -> String {
+    autonumber(scheme, n).unwrap_or_else(|| format!("{n}."))
 }
 
 /// The bullets one layout or master part sets.

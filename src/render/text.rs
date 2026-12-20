@@ -26,7 +26,7 @@ pub fn to_text(doc: &Document, options: &RenderOptions) -> Result<String> {
         for block in &section.content {
             match block {
                 Block::Paragraph(para) => {
-                    let text = render_paragraph_text(para);
+                    let text = render_paragraph_text(para, options);
                     if !text.is_empty() || options.include_empty_paragraphs {
                         output.push_str(&text);
                         output.push('\n');
@@ -43,7 +43,10 @@ pub fn to_text(doc: &Document, options: &RenderOptions) -> Result<String> {
                     output.push_str("\n---\n\n");
                 }
                 Block::Note { label, content } => {
-                    let text: Vec<String> = content.iter().map(render_paragraph_text).collect();
+                    let text: Vec<String> = content
+                        .iter()
+                        .map(|p| render_paragraph_text(p, options))
+                        .collect();
                     output.push_str(&format!("[^{label}]: {}\n", text.join("\n")));
                     if options.paragraph_spacing {
                         output.push('\n');
@@ -64,7 +67,7 @@ pub fn to_text(doc: &Document, options: &RenderOptions) -> Result<String> {
             if !notes.is_empty() {
                 output.push_str("\nNotes:\n");
                 for note in notes {
-                    let text = render_paragraph_text(note);
+                    let text = render_paragraph_text(note, options);
                     if !text.is_empty() {
                         output.push_str(&text);
                         output.push('\n');
@@ -85,7 +88,7 @@ pub fn to_text(doc: &Document, options: &RenderOptions) -> Result<String> {
 }
 
 /// Render a paragraph to plain text.
-fn render_paragraph_text(para: &Paragraph) -> String {
+fn render_paragraph_text(para: &Paragraph, options: &RenderOptions) -> String {
     let mut output = String::new();
 
     // Handle list items
@@ -94,30 +97,25 @@ fn render_paragraph_text(para: &Paragraph) -> String {
         output.push_str(&indent);
         match list_info.list_type {
             crate::model::ListType::Bullet => {
-                output.push_str("• ");
+                // A letter standing for a bullet (the `o` of Courier New) would read as text.
+                let marker = list_info
+                    .marker_text
+                    .as_deref()
+                    .filter(|text| !text.chars().any(char::is_alphanumeric));
+                output.push_str(marker.unwrap_or("•"));
+                output.push(' ');
             }
-            crate::model::ListType::Numbered => {
-                let num = list_info.number.unwrap_or(1);
-                output.push_str(&format!("{}. ", num));
-            }
+            crate::model::ListType::Numbered => match &list_info.marker_text {
+                Some(marker) => output.push_str(&format!("{marker} ")),
+                None => output.push_str(&format!("{}. ", list_info.number.unwrap_or(1))),
+            },
             crate::model::ListType::None => {}
         }
     }
 
     // The runs carry their own whitespace (`xml:space="preserve"`), so they are written
     // side by side: a word split across two runs is still one word.
-    for run in &para.runs {
-        output.push_str(&run.text);
-        if let Some(label) = &run.note {
-            output.push_str(&format!("[^{label}]"));
-        }
-        if run.line_break {
-            output.push('\n');
-        }
-        if run.page_break {
-            output.push_str("\n---\n");
-        }
-    }
+    output.push_str(&para.text_of(|run| options.shows_run(run)));
 
     output
 }
@@ -222,7 +220,7 @@ mod tests {
     #[test]
     fn test_basic_paragraph() {
         let para = Paragraph::with_text("Hello, World!");
-        let text = render_paragraph_text(&para);
+        let text = render_paragraph_text(&para, &RenderOptions::default());
         assert_eq!(text, "Hello, World!");
     }
 
@@ -232,7 +230,10 @@ mod tests {
         para.runs.push(TextRun::plain("DRB"));
         para.runs.push(TextRun::plain("D and H"));
         para.runs.push(TextRun::plain("2O"));
-        assert_eq!(render_paragraph_text(&para), "DRBD and H2O");
+        assert_eq!(
+            render_paragraph_text(&para, &RenderOptions::default()),
+            "DRBD and H2O"
+        );
     }
 
     #[test]
@@ -339,9 +340,10 @@ mod tests {
             level: 0,
             number: None,
             marker_image: None,
+            marker_text: None,
         });
 
-        let text = render_paragraph_text(&para);
+        let text = render_paragraph_text(&para, &RenderOptions::default());
         assert!(text.contains("• Item"));
     }
 
