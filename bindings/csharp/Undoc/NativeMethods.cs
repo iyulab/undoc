@@ -148,6 +148,9 @@ internal static class NativeMethods
             Architecture.Arm64 when RuntimeInformation.IsOSPlatform(OSPlatform.OSX) => "osx-arm64",
             Architecture.X64 when RuntimeInformation.IsOSPlatform(OSPlatform.Linux) =>
                 IsMuslLinux() ? "linux-musl-x64" : "linux-x64",
+            Architecture.Arm64 when RuntimeInformation.IsOSPlatform(OSPlatform.Linux) =>
+                IsMuslLinux() ? "linux-musl-arm64" : "linux-arm64",
+            Architecture.Arm64 when RuntimeInformation.IsOSPlatform(OSPlatform.Windows) => "win-arm64",
             _ => null,
         };
     }

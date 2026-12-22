@@ -139,7 +139,11 @@ undoc version
 | Platform | Architecture | File |
 |----------|--------------|------|
 | Windows | x64 | `undoc-windows-x86_64-{version}.zip` |
+| Windows | ARM64 | `undoc-windows-aarch64-{version}.zip` |
 | Linux | x64 | `undoc-linux-x86_64-{version}.tar.gz` |
+| Linux | x64 (musl) | `undoc-linux-x86_64-musl-{version}.tar.gz` |
+| Linux | ARM64 | `undoc-linux-aarch64-{version}.tar.gz` |
+| Linux | ARM64 (musl) | `undoc-linux-aarch64-musl-{version}.tar.gz` |
 | macOS | Intel | `undoc-macos-x86_64-{version}.tar.gz` |
 | macOS | Apple Silicon | `undoc-macos-aarch64-{version}.tar.gz` |
 
@@ -731,8 +735,11 @@ Download from [GitHub Releases](https://github.com/iyulab/undoc/releases):
 | Platform | Archive | Library |
 |----------|---------|---------|
 | Windows x64 | `libundoc-windows-x86_64-v<version>.zip` | `undoc.dll` |
+| Windows arm64 | `libundoc-windows-aarch64-v<version>.zip` | `undoc.dll` |
 | Linux x64 (glibc) | `libundoc-linux-x86_64-v<version>.tar.gz` | `libundoc.so` |
 | Linux x64 (musl) | `libundoc-linux-x86_64-musl-v<version>.tar.gz` | `libundoc.so` |
+| Linux arm64 (glibc) | `libundoc-linux-aarch64-v<version>.tar.gz` | `libundoc.so` |
+| Linux arm64 (musl) | `libundoc-linux-aarch64-musl-v<version>.tar.gz` | `libundoc.so` |
 | macOS x64 | `libundoc-macos-x86_64-v<version>.tar.gz` | `libundoc.dylib` |
 | macOS arm64 | `libundoc-macos-aarch64-v<version>.tar.gz` | `libundoc.dylib` |
 
