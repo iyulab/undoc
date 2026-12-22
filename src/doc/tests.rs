@@ -147,22 +147,37 @@ fn le32(v: &mut Vec<u8>, x: u32) {
     v.extend_from_slice(&x.to_le_bytes());
 }
 
-/// The style sheet: istd 0 "Normal" (sti 0), istd 1 "heading 1" (sti 1).
+/// The style sheet: istd 0 "Normal" (sti 0), istd 1 "heading 1" (sti 1), istd 2 "Article", a
+/// user style (sti 0xFFE) at outline level 2 and in the list at its first level, istd 3
+/// "Clause", based on it, at the list's second level.
 fn stsh() -> Vec<u8> {
     let mut out = Vec::new();
     le16(&mut out, 18); // cbStshi
     let mut stshi = vec![0u8; 18];
-    stshi[0..2].copy_from_slice(&2u16.to_le_bytes()); // cstd
+    stshi[0..2].copy_from_slice(&4u16.to_le_bytes()); // cstd
     stshi[2..4].copy_from_slice(&10u16.to_le_bytes()); // cbSTDBaseInFile
     out.extend_from_slice(&stshi);
-    for (sti, name) in [(0u16, "Normal"), (1u16, "heading 1")] {
+    // sprmPOutLvl, sprmPIlfo; sprmPIlvl.
+    let article: &[u8] = &[0x40, 0x26, 1, 0x0B, 0x46, 1, 0];
+    let clause: &[u8] = &[0x0A, 0x26, 1];
+    for (sti, base, name, grpprl) in [
+        (0u16, 0xFFF, "Normal", &[][..]),
+        (1u16, 0, "heading 1", &[]),
+        (0xFFE, 0, "Article", article),
+        (0xFFE, 2, "Clause", clause),
+    ] {
         let mut std = vec![0u8; 10];
         std[0..2].copy_from_slice(&sti.to_le_bytes());
+        std[2..4].copy_from_slice(&((base << 4) | 1u16).to_le_bytes());
         le16(&mut std, name.encode_utf16().count() as u16);
         for unit in name.encode_utf16() {
             le16(&mut std, unit);
         }
         le16(&mut std, 0);
+        le16(&mut std, 2 + grpprl.len() as u16);
+        le16(&mut std, 0);
+        std.extend_from_slice(grpprl);
+        std.resize(std.len().next_multiple_of(2), 0);
         le16(&mut out, std.len() as u16);
         out.extend_from_slice(&std);
     }
@@ -1074,6 +1089,55 @@ fn an_item_carries_its_marker_as_word_shows_it() {
     assert_eq!(markers(0x17, &mark), some(["※", "※", "※"]));
     // A format without a known text gives no marker, and the item its number.
     assert_eq!(markers(0x2D, &clause), [None, None, None]);
+}
+
+#[test]
+fn a_paragraph_is_numbered_by_its_style() {
+    let styled = |text, istd| Para { istd, ..p(text) };
+    let text: Vec<u16> = "제"
+        .encode_utf16()
+        .chain([0x0000])
+        .chain("조".encode_utf16())
+        .collect();
+    let doc = parse(
+        &[
+            item("one", 0),
+            styled("Purpose", 2),
+            styled("Scope", 3),
+            p("Body."),
+            styled("Terms", 2),
+        ],
+        Options {
+            list_text: text,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let read: Vec<_> = doc.sections[0]
+        .content
+        .iter()
+        .filter_map(|block| match block {
+            Block::Paragraph(p) => Some((
+                p.plain_text(),
+                p.heading.level(),
+                p.list_info
+                    .as_ref()
+                    .map(|l| (l.level, l.marker_text.clone().unwrap())),
+            )),
+            _ => None,
+        })
+        .collect();
+    let marker = |level, text: &str| Some((level, text.to_string()));
+    assert_eq!(
+        read,
+        [
+            ("one".into(), 0, marker(0, "제1조")),
+            ("Purpose".into(), 2, marker(0, "제2조")),
+            ("Scope".into(), 2, marker(1, "제2조")),
+            ("Body.".into(), 0, None),
+            ("Terms".into(), 2, marker(0, "제3조")),
+        ]
+    );
 }
 
 #[test]

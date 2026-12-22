@@ -30,6 +30,10 @@ pub struct Style {
     pub run_props: RunProps,
     /// Outline level (for headings)
     pub outline_level: Option<u8>,
+    /// The list its paragraphs are items of (`w:numPr`/`w:numId`); `0` for none.
+    pub num_id: Option<String>,
+    /// The level in that list, where the style states one (`w:numPr`/`w:ilvl`).
+    pub num_level: Option<u8>,
 }
 
 /// Paragraph-level properties from a style.
@@ -215,6 +219,10 @@ impl StyleMap {
                                     }
                                 }
                             }
+                            "w:numId" if in_ppr => style.num_id = value_of(&e),
+                            "w:ilvl" if in_ppr => {
+                                style.num_level = value_of(&e).and_then(|v| v.parse().ok());
+                            }
                             "w:jc" if in_ppr => {
                                 for attr in e.attributes().flatten() {
                                     if attr.key.as_ref() == "w:val" {
@@ -331,6 +339,15 @@ impl StyleMap {
         Some(style)
     }
 
+    /// `style_id` and the styles it is based on, nearest first.
+    pub(crate) fn chain<'a>(&'a self, style_id: &str) -> impl Iterator<Item = &'a Style> {
+        // As far as `get_resolved` follows it: a style may be based on itself.
+        std::iter::successors(self.styles.get(style_id), |style| {
+            self.styles.get(style.based_on.as_deref()?)
+        })
+        .take(11)
+    }
+
     /// The level of the built-in heading style `style_id` is, or is based on, when no style of
     /// the chain sets an outline level.
     ///
@@ -376,6 +393,14 @@ impl StyleMap {
         }
         HeadingLevel::None
     }
+}
+
+/// The `w:val` of an element.
+fn value_of(e: &quick_xml::events::BytesStart) -> Option<String> {
+    e.attributes()
+        .flatten()
+        .find(|a| a.key.as_ref() == "w:val")
+        .map(|a| crate::decode::attr_value(&a))
 }
 
 /// Helper to get a boolean attribute value.

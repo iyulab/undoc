@@ -15,7 +15,7 @@ use crate::symbol_font;
 
 use super::math::MathReader;
 use super::numbering::NumberingMap;
-use super::styles::StyleMap;
+use super::styles::{Style, StyleMap};
 
 /// Parser for DOCX (Word) documents.
 pub struct DocxParser {
@@ -1143,7 +1143,8 @@ impl DocxParser {
                 .iter()
                 .all(|run| run.revision == RevisionType::Deleted);
         if !removed {
-            para.list_info = self.parse_list_info(xml);
+            let style_id = para.style_id.clone();
+            para.list_info = self.parse_list_info(xml, style_id.as_deref());
         }
         para.code_block = is_code_paragraph(&self.styles, &para);
 
@@ -1268,63 +1269,40 @@ impl DocxParser {
         paragraphs
     }
 
-    /// Parse list info from paragraph XML.
-    fn parse_list_info(&mut self, xml: &str) -> Option<ListInfo> {
-        let mut reader = crate::decode::reader_for(xml);
-        reader.config_mut().trim_text(true);
+    /// The list a paragraph is an item of, and its number there: by its own numbering
+    /// properties, and for those it leaves out by its style's (17.3.1.19).
+    fn parse_list_info(&mut self, xml: &str, style_id: Option<&str>) -> Option<ListInfo> {
+        let own = own_numbering(xml);
+        let style_id = style_id.or(self.styles.default_paragraph.as_deref());
+        let styles: Vec<_> = style_id
+            .map(|id| self.styles.chain(id).collect())
+            .unwrap_or_default();
 
-        let mut buf = Vec::new();
-        let mut num_id: Option<String> = None;
-        let mut level: u8 = 0;
-        let mut in_num_pr = false;
+        let (num_id, by_style) = match own.num_id {
+            Some(num_id) => (num_id, false),
+            None => (styles.iter().find_map(|s| s.num_id.clone())?, true),
+        };
+        let level = own.level.or_else(|| {
+            // A style's paragraphs are at the level tied to the style (`w:pStyle`), whatever
+            // level its own properties state (17.9.23).
+            let tied = |s: &&Style| self.numbering.level_of_style(&num_id, &s.id);
+            by_style
+                .then(|| {
+                    let tied = styles.iter().find_map(tied);
+                    tied.or_else(|| styles.iter().find_map(|s| s.num_level))
+                })
+                .flatten()
+        });
+        let level = level.unwrap_or(0);
 
-        loop {
-            match reader.read_event_into(&mut buf) {
-                Ok(quick_xml::events::Event::Start(ref e)) if e.name().as_ref() == "w:numPr" => {
-                    in_num_pr = true;
-                }
-                Ok(quick_xml::events::Event::Empty(ref e)) if in_num_pr => {
-                    match e.name().as_ref() {
-                        "w:numId" => {
-                            for attr in e.attributes().flatten() {
-                                if attr.key.as_ref() == "w:val" {
-                                    num_id = Some(attr.value.to_string());
-                                }
-                            }
-                        }
-                        "w:ilvl" => {
-                            for attr in e.attributes().flatten() {
-                                if attr.key.as_ref() == "w:val" {
-                                    let val = attr.value.as_ref();
-                                    level = val.parse().unwrap_or(0);
-                                }
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-                Ok(quick_xml::events::Event::End(ref e)) if e.name().as_ref() == "w:numPr" => {
-                    in_num_pr = false;
-                }
-                Ok(quick_xml::events::Event::Eof) => break,
-                _ => {}
-            }
-            buf.clear();
-        }
-
-        if let Some(ref nid) = num_id {
-            if let Some(item) = self.numbering.next_item(nid, level) {
-                return Some(ListInfo {
-                    list_type: item.list_type,
-                    level,
-                    number: (item.list_type == ListType::Numbered).then_some(item.number),
-                    marker_text: item.marker_text,
-                    marker_image: None,
-                });
-            }
-        }
-
-        None
+        let item = self.numbering.next_item(&num_id, level)?;
+        Some(ListInfo {
+            list_type: item.list_type,
+            level,
+            number: (item.list_type == ListType::Numbered).then_some(item.number),
+            marker_text: item.marker_text,
+            marker_image: None,
+        })
     }
 
     /// Parse a table element.
@@ -1725,6 +1703,59 @@ const MONOSPACED_FACES: &[&str] = &[
     "source code pro",
     "ubuntu mono",
 ];
+
+/// The numbering properties a paragraph states itself (`w:pPr`/`w:numPr`).
+#[derive(Default)]
+struct OwnNumbering {
+    num_id: Option<String>,
+    level: Option<u8>,
+}
+
+/// Read the numbering properties of the paragraph `xml` opens with: not those it had before a
+/// tracked change (`w:pPrChange`), nor those of the paragraphs of a text box in it.
+fn own_numbering(xml: &str) -> OwnNumbering {
+    use quick_xml::events::Event;
+
+    let mut own = OwnNumbering::default();
+    let mut reader = crate::decode::reader_for(xml);
+    let mut buf = Vec::new();
+    let mut in_ppr = false;
+    let mut in_change = false;
+    loop {
+        let event = reader.read_event_into(&mut buf);
+        let empty = matches!(event, Ok(Event::Empty(_)));
+        match event {
+            Ok(Event::Start(ref e) | Event::Empty(ref e)) => {
+                let value = || {
+                    e.attributes()
+                        .flatten()
+                        .find(|a| a.key.as_ref() == "w:val")
+                        .map(|a| crate::decode::attr_value(&a))
+                };
+                match e.name().as_ref() {
+                    "w:p" => {}
+                    "w:pPr" if !in_ppr && !empty => in_ppr = true,
+                    // The properties come first: a paragraph that opens with anything else
+                    // has none.
+                    _ if !in_ppr => break,
+                    "w:pPrChange" => in_change = !empty,
+                    "w:numId" if !in_change => own.num_id = value(),
+                    "w:ilvl" if !in_change => own.level = value().and_then(|v| v.parse().ok()),
+                    _ => {}
+                }
+            }
+            Ok(Event::End(ref e)) => match e.name().as_ref() {
+                "w:pPrChange" => in_change = false,
+                "w:pPr" if !in_change => break,
+                _ => {}
+            },
+            Ok(Event::Eof) | Err(_) => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+    own
+}
 
 /// The code style a paragraph style is, or is based on.
 fn code_paragraph_style(styles: &StyleMap, id: &str) -> Option<&'static str> {

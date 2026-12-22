@@ -14,6 +14,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the library failed -- and each release has a command-line binary and a C-ABI library for them. The Linux (glibc)
   library asks for glibc 2.35, as the x64 one does.
 
+### Fixed
+
+- **A paragraph numbered by its style is a list item, and a numbered heading says its number.** Only a paragraph's own
+  numbering was read, so the items of `List Bullet` and `List Number` were plain paragraphs and the number of a heading
+  (`제1장`, `1.2`) was nowhere. In DOCX the list comes from the style and the styles it is based on, at the level tied to
+  the style (ECMA-376 17.3.1.19, 17.9.23), and `numId` 0 turns it off; in `.doc` it comes from the paragraph properties
+  of the style sheet, as does the outline level of a style that is not a built-in heading.
+- **DOCX: a list defined through a numbering style has its markers** (`w:numStyleLink`, `w:styleLink`), and neither the
+  numbering a paragraph had before a tracked change nor that of a text box in it is taken for its own.
+
+### Changed
+
+- **A paragraph in a heading style is a heading in Markdown when it is numbered or bulleted too**: `## 1.2 Scope`, the
+  number before the text as the document shows it. It was a list item, and its heading was lost. A bullet is not
+  written. A paragraph whose text reads as a list item or as running text stays an item.
+
 ## [0.32.0] - 2026-12-20
 
 ### Added

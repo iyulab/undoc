@@ -13,6 +13,10 @@ pub struct AbstractNum {
     pub id: String,
     /// Levels (0-8)
     pub levels: Vec<NumLevel>,
+    /// The numbering style this definition is the numbering of (`w:styleLink`).
+    pub style_link: Option<String>,
+    /// The numbering style whose definition stands for this one (`w:numStyleLink`).
+    pub num_style_link: Option<String>,
 }
 
 /// A numbering level definition.
@@ -33,6 +37,8 @@ pub struct NumLevel {
     /// The level (1-based) whose items start this one over (`w:lvlRestart`); 0 for never.
     /// Any shallower level does where it is not given.
     pub restart: Option<u8>,
+    /// The paragraph style whose paragraphs are at this level (`w:pStyle`).
+    pub paragraph_style: Option<String>,
 }
 
 impl NumLevel {
@@ -46,6 +52,7 @@ impl NumLevel {
             font: None,
             legal: false,
             restart: None,
+            paragraph_style: None,
         }
     }
 
@@ -143,7 +150,7 @@ impl NumberingMap {
                         "w:abstractNum" if !empty => {
                             current_abstract = Some(AbstractNum {
                                 id: value("w:abstractNumId").unwrap_or_default(),
-                                levels: Vec::new(),
+                                ..AbstractNum::default()
                             });
                         }
                         "w:num" if !empty => {
@@ -152,6 +159,16 @@ impl NumberingMap {
                         "w:abstractNumId" => {
                             if let (Some((_, num)), Some(id)) = (&mut current_num, value("w:val")) {
                                 num.abstract_num_id = id;
+                            }
+                        }
+                        "w:styleLink" => {
+                            if let Some(abstract_num) = &mut current_abstract {
+                                abstract_num.style_link = value("w:val");
+                            }
+                        }
+                        "w:numStyleLink" => {
+                            if let Some(abstract_num) = &mut current_abstract {
+                                abstract_num.num_style_link = value("w:val");
                             }
                         }
                         "w:lvlOverride" => override_level = level_of(),
@@ -202,7 +219,39 @@ impl NumberingMap {
             buf.clear();
         }
 
+        map.resolve_style_links();
         Ok(map)
+    }
+
+    /// Give a definition that only names a numbering style (`w:numStyleLink`, 17.9.21) the
+    /// levels of the definition that style stands for (`w:styleLink`, 17.9.27).
+    fn resolve_style_links(&mut self) {
+        let linked: HashMap<String, Vec<NumLevel>> = self
+            .abstract_nums
+            .values()
+            .filter(|a| !a.levels.is_empty())
+            .filter_map(|a| Some((a.style_link.clone()?, a.levels.clone())))
+            .collect();
+        for abstract_num in self.abstract_nums.values_mut() {
+            if !abstract_num.levels.is_empty() {
+                continue;
+            }
+            if let Some(levels) = abstract_num
+                .num_style_link
+                .as_ref()
+                .and_then(|style| linked.get(style))
+            {
+                abstract_num.levels = levels.clone();
+            }
+        }
+    }
+
+    /// The level of the list `num_id` that `paragraph_style` is tied to (17.9.23).
+    pub fn level_of_style(&self, num_id: &str, paragraph_style: &str) -> Option<u8> {
+        (0..=8).find(|&level| {
+            self.level(num_id, level)
+                .is_some_and(|l| l.paragraph_style.as_deref() == Some(paragraph_style))
+        })
     }
 
     /// The definition of `level` in an instance: its own, else its abstract definition's.
@@ -308,6 +357,7 @@ fn read_level_property(level: &mut NumLevel, name: &str, value: impl Fn(&str) ->
         "w:isLgl" => {
             level.legal = !matches!(value("w:val").as_deref(), Some("0" | "false" | "off"));
         }
+        "w:pStyle" => level.paragraph_style = value("w:val"),
         "w:lvlRestart" => level.restart = value("w:val").and_then(|v| v.parse().ok()),
         "w:rFonts" => {
             level.font = value("w:ascii")

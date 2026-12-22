@@ -168,7 +168,7 @@ fn render_section_impl(
                 let md = render_paragraph_in(para, options, None, resource_map, &mut open_items);
                 if !md.is_empty() || options.include_empty_paragraphs {
                     output.push_str(&md);
-                    let in_list = para.list_info.is_some();
+                    let in_list = is_in_list(para);
                     let tight = in_list && next_block_continues_list(&section.content, block_idx);
                     if tight {
                         output.push('\n');
@@ -359,7 +359,7 @@ fn to_markdown_with_analyzer(
 
                     if !md.is_empty() || options.include_empty_paragraphs {
                         output.push_str(&md);
-                        let in_list = para.list_info.is_some();
+                        let in_list = is_in_list(para);
                         let tight =
                             in_list && next_block_continues_list(&section.content, block_idx);
                         if tight {
@@ -597,12 +597,9 @@ fn render_paragraph_in(
         }
     };
 
-    // List items are never headings — suppress heading if list_info is set
-    let effective_heading = if merged_para.list_info.is_some() {
-        None
-    } else {
-        effective_heading
-    };
+    // A list item is a heading only by its style, not by how it looks.
+    let effective_heading =
+        effective_heading.filter(|_| merged_para.list_info.is_none() || is_marked_heading(para));
 
     // Apply heading formatting if determined
     if let Some(level) = effective_heading {
@@ -611,10 +608,12 @@ fn render_paragraph_in(
             output.push_str(&"#".repeat(capped_level as usize));
             output.push(' ');
         }
-    }
-
-    // Handle list items
-    if let Some(ref list_info) = merged_para.list_info {
+        // The number of a heading is part of what it says (`제1장 총칙`); a bullet is not.
+        if let Some(marker) = merged_para.list_info.as_ref().and_then(number_as_shown) {
+            output.push_str(&marker);
+            output.push(' ');
+        }
+    } else if let Some(ref list_info) = merged_para.list_info {
         let marker = match list_info.list_type {
             crate::model::ListType::Bullet => format!("{} ", options.list_marker),
             crate::model::ListType::Numbered => format!("{}. ", list_info.number.unwrap_or(1)),
@@ -754,9 +753,33 @@ fn push_code_block(output: &mut String, code: &str, options: &RenderOptions) {
     });
 }
 
-/// True when the block is a list paragraph (not a code block a list paragraph opens).
+/// True when the block is a list paragraph (not a code block a list paragraph opens, nor a
+/// heading).
 fn is_list_item(block: &Block) -> bool {
-    matches!(block, Block::Paragraph(p) if p.list_info.is_some() && !p.code_block)
+    matches!(block, Block::Paragraph(p) if is_in_list(p) && !p.code_block)
+}
+
+/// Whether a paragraph renders as an item of a list.
+fn is_in_list(para: &Paragraph) -> bool {
+    para.list_info.is_some() && !is_marked_heading(para)
+}
+
+/// Whether a paragraph with a number or a bullet is a heading for all that: its style says so,
+/// and its text does not read as a list item or a passage set in a heading style.
+fn is_marked_heading(para: &Paragraph) -> bool {
+    para.list_info.is_some()
+        && para.heading.is_heading()
+        && !super::heading_analyzer::explicit_heading_misused(para.plain_text().trim())
+}
+
+/// The number of a numbered item as the document shows it; `None` for a bullet.
+fn number_as_shown(list_info: &crate::model::ListInfo) -> Option<String> {
+    (list_info.list_type == crate::model::ListType::Numbered).then(|| {
+        list_info
+            .marker_text
+            .clone()
+            .unwrap_or_else(|| format!("{}.", list_info.number.unwrap_or(1)))
+    })
 }
 
 /// True when the next block is another list paragraph — used to decide
@@ -765,7 +788,7 @@ fn is_list_item(block: &Block) -> bool {
 fn next_block_continues_list(blocks: &[Block], idx: usize) -> bool {
     matches!(
         blocks.get(idx + 1),
-        Some(Block::Paragraph(p)) if p.list_info.is_some()
+        Some(Block::Paragraph(p)) if is_in_list(p)
     )
 }
 
@@ -1199,11 +1222,8 @@ fn render_cell_content(
                         para_text.insert_str(0, &format!("{} ", options.list_marker));
                     }
                     crate::model::ListType::Numbered => {
-                        let marker = match &list_info.marker_text {
-                            Some(marker) => format!("{marker} "),
-                            None => format!("{}. ", list_info.number.unwrap_or(1)),
-                        };
-                        para_text.insert_str(0, &marker);
+                        let marker = number_as_shown(list_info).unwrap_or_default();
+                        para_text.insert_str(0, &format!("{marker} "));
                     }
                     crate::model::ListType::None => {}
                 }
@@ -3177,8 +3197,7 @@ mod tests {
     }
 
     #[test]
-    fn test_list_item_with_heading_style_renders_as_list_not_heading() {
-        // BUG-1: paragraph with both list_info and heading style must not produce "# -"
+    fn a_bulleted_heading_is_a_heading_without_its_bullet() {
         use crate::model::{ListInfo, ListType};
 
         let mut para = Paragraph::new();
@@ -3200,14 +3219,7 @@ mod tests {
         let options = RenderOptions::default();
         let md = to_markdown(&doc, &options).unwrap();
 
-        assert!(
-            !md.contains("# "),
-            "Heading marker must not appear for list item, got: {md}"
-        );
-        assert!(
-            md.contains("- Item text"),
-            "List marker must appear, got: {md}"
-        );
+        assert_eq!(md.trim(), "# Item text");
     }
 
     #[test]

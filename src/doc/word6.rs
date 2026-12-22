@@ -415,7 +415,11 @@ pub(super) fn read_styles(word_document: &[u8], stsh: FcLcb, codepage: u16) -> V
             .and_then(|&len| std.get(cb_base + 1..cb_base + 1 + len as usize))
             .map(|bytes| crate::codepage::decode_lossy(bytes, codepage))
             .unwrap_or_default();
-        styles.push(StyleInfo { sti, name });
+        styles.push(StyleInfo {
+            sti,
+            name,
+            ..StyleInfo::default()
+        });
     }
     styles
 }

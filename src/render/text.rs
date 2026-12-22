@@ -93,7 +93,13 @@ fn render_paragraph_text(para: &Paragraph, options: &RenderOptions) -> String {
 
     // Handle list items
     if let Some(ref list_info) = para.list_info {
-        let indent = "  ".repeat(list_info.level as usize);
+        // The level of a heading's number is the heading's, not a nesting to indent by.
+        let depth = if para.heading.is_heading() {
+            0
+        } else {
+            list_info.level as usize
+        };
+        let indent = "  ".repeat(depth);
         output.push_str(&indent);
         match list_info.list_type {
             crate::model::ListType::Bullet => {

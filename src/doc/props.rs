@@ -51,9 +51,10 @@ pub(super) struct ParaProps {
     pub depth: u32,
     /// Outline level set on the paragraph itself (0 = level 1; 9 = body text).
     pub outline_level: Option<u8>,
-    /// List format override (1-based; 0 = not in a list) and list level.
-    pub ilfo: u16,
-    pub ilvl: u8,
+    /// List format override (1-based; 0 = not in a list) and list level, where the paragraph
+    /// states them; its style's hold where it does not.
+    pub ilfo: Option<u16>,
+    pub ilvl: Option<u8>,
 }
 
 /// Paragraph properties by stream offset: `[fc_start, fc_end)` runs, sorted.
@@ -175,8 +176,8 @@ fn apply_papx(props: &mut ParaProps, grpprl: &[u8]) {
             props.row_merges = vertical_merges(op, props.row_edges.len().saturating_sub(1));
         }
         SPRM_P_OUT_LVL => props.outline_level = Some(op[0]),
-        SPRM_P_ILVL => props.ilvl = op[0],
-        SPRM_P_ILFO => props.ilfo = u16::from_le_bytes([op[0], op[1]]),
+        SPRM_P_ILVL => props.ilvl = Some(op[0]),
+        SPRM_P_ILFO => props.ilfo = Some(u16::from_le_bytes([op[0], op[1]])),
         _ => {}
     });
     // A paragraph marked as in a table without a depth is at depth one.
@@ -251,11 +252,15 @@ fn papx_in_fkp(page: &[u8], at: usize) -> Option<(u16, &[u8])> {
     Some((istd, &body[2..]))
 }
 
-/// A style's built-in identifier and name.
+/// A style's built-in identifier and name, and the paragraph properties its paragraphs have
+/// where they state none -- its own or, for those it leaves out, of the style it is based on.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct StyleInfo {
     pub sti: u16,
     pub name: String,
+    pub outline_level: Option<u8>,
+    pub ilfo: Option<u16>,
+    pub ilvl: Option<u8>,
 }
 
 /// Built-in style identifiers that mean "heading": `sti` 1–9 are "heading 1" … "heading 9".
@@ -267,7 +272,7 @@ impl StyleInfo {
         match self.sti {
             1..=9 => Some(self.sti as u8),
             STI_TITLE => Some(1),
-            _ => None,
+            _ => self.outline_level.filter(|&level| level < 9).map(|l| l + 1),
         }
     }
 }
@@ -286,6 +291,7 @@ pub(super) fn read_styles(table: &[u8], stshf: FcLcb) -> Vec<StyleInfo> {
         return Vec::new();
     };
     let mut styles = Vec::with_capacity(cstd as usize);
+    let mut bases = Vec::with_capacity(cstd as usize);
     let mut at = 2 + cb_stshi as usize;
     for _ in 0..cstd {
         let Some(cb_std) = u16_at(data, at) else {
@@ -295,6 +301,7 @@ pub(super) fn read_styles(table: &[u8], stshf: FcLcb) -> Vec<StyleInfo> {
         at += 2 + cb_std as usize;
         if std.is_empty() {
             styles.push(StyleInfo::default());
+            bases.push(None);
             continue;
         }
         let sti = u16_at(std, 0).unwrap_or(0) & 0x0FFF;
@@ -314,9 +321,53 @@ pub(super) fn read_styles(table: &[u8], stshf: FcLcb) -> Vec<StyleInfo> {
                 String::from_utf16_lossy(&units)
             })
             .unwrap_or_default();
-        styles.push(StyleInfo { sti, name });
+        let own = style_papx(std, cb_base as usize);
+        bases.push(u16_at(std, 2).map(|kind_and_base| usize::from(kind_and_base >> 4)));
+        styles.push(StyleInfo {
+            sti,
+            name,
+            outline_level: own.outline_level,
+            ilfo: own.ilfo,
+            ilvl: own.ilvl,
+        });
     }
+    inherit(&mut styles, &bases);
     styles
+}
+
+/// The paragraph properties a paragraph style (`stk` 1) states: the first formatting block
+/// after its name ([MS-DOC] `StkParaGRLPUPX`), a size, then what `PapxInFkp` holds.
+fn style_papx(std: &[u8], cb_base: usize) -> ParaProps {
+    const STK_PARAGRAPH: u16 = 1;
+    let mut props = ParaProps::default();
+    if u16_at(std, 2).map(|kind_and_base| kind_and_base & 0xF) != Some(STK_PARAGRAPH) {
+        return props;
+    }
+    let grpprl = u16_at(std, cb_base).and_then(|name_len| {
+        // The length, the characters and their terminator.
+        let at = cb_base + 2 + (usize::from(name_len) + 1) * 2;
+        let size = usize::from(u16_at(std, at)?);
+        std.get(at + 2..at + 2 + size)?.get(2..)
+    });
+    if let Some(grpprl) = grpprl {
+        apply_papx(&mut props, grpprl);
+    }
+    props
+}
+
+/// Give each style the properties it leaves out from the styles it is based on, nearest first.
+fn inherit(styles: &mut [StyleInfo], bases: &[Option<usize>]) {
+    /// Chains no longer than this are followed: a damaged one may lead back to itself.
+    const MAX_CHAIN: usize = 11;
+    let own = styles.to_vec();
+    for (at, style) in styles.iter_mut().enumerate() {
+        let chain = std::iter::successors(bases[at], |&base| *bases.get(base)?).take(MAX_CHAIN);
+        for base in chain.map_while(|base| own.get(base)) {
+            style.outline_level = style.outline_level.or(base.outline_level);
+            style.ilfo = style.ilfo.or(base.ilfo);
+            style.ilvl = style.ilvl.or(base.ilvl);
+        }
+    }
 }
 
 #[cfg(test)]

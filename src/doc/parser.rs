@@ -596,26 +596,26 @@ impl<'a> Assembler<'a> {
         paragraph.runs = std::mem::take(&mut self.runs);
         paragraph.images = std::mem::take(&mut self.images);
         if let Some(props) = props {
-            if let Some(level) = (props.ilfo > 0)
-                .then(|| self.lists.level(props.ilfo, props.ilvl))
-                .flatten()
-            {
-                let number = self.counter.next(&level, props.ilvl);
+            let style = self.styles.get(props.istd as usize);
+            let ilfo = props.ilfo.or(style.and_then(|s| s.ilfo)).unwrap_or(0);
+            let ilvl = props.ilvl.or(style.and_then(|s| s.ilvl)).unwrap_or(0);
+            if let Some(level) = (ilfo > 0).then(|| self.lists.level(ilfo, ilvl)).flatten() {
+                let number = self.counter.next(&level, ilvl);
                 paragraph.list_info = Some(ListInfo {
                     list_type: level.kind,
-                    level: props.ilvl,
+                    level: ilvl,
                     number: (level.kind == ListType::Numbered).then_some(number),
                     marker_text: self.lists.marker_text(
                         &self.counter,
                         self.fonts,
                         level.lsid,
-                        props.ilvl,
+                        ilvl,
                     ),
                     marker_image: None,
                 });
             }
             paragraph.heading = self.heading_of(props);
-            if let Some(style) = self.styles.get(props.istd as usize) {
+            if let Some(style) = style {
                 if !style.name.is_empty() {
                     paragraph.style_name = Some(style.name.clone());
                 }
