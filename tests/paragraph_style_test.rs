@@ -128,6 +128,41 @@ fn para_with(props: &str, text: &str) -> String {
 }
 
 #[test]
+fn a_paragraph_that_sets_its_own_outline_level_is_a_heading() {
+    let md = markdown(&para_with(r#"<w:outlineLvl w:val="1"/>"#, "Methods"));
+    assert_eq!(md.trim(), "## Methods");
+}
+
+#[test]
+fn an_outline_level_of_its_own_wins_over_the_styles() {
+    let of = |level: u8| {
+        markdown(&para_with(
+            &format!(r#"<w:pStyle w:val="Heading1"/><w:outlineLvl w:val="{level}"/>"#),
+            "Methods",
+        ))
+    };
+    assert!(of(2).starts_with("### Methods"), "{}", of(2));
+    // Level 9 is body text.
+    assert!(!of(9).contains('#'), "{}", of(9));
+}
+
+#[test]
+fn the_outline_level_a_tracked_change_replaced_is_not_read() {
+    let md = markdown(&para_with(
+        r#"<w:pPrChange w:id="1" w:author="a"><w:pPr><w:outlineLvl w:val="0"/></w:pPr></w:pPrChange>"#,
+        "Plain",
+    ));
+    assert_eq!(md.trim(), "Plain");
+}
+
+#[test]
+fn running_text_with_an_outline_level_stays_text() {
+    let text = "The contractor does the work in time. The customer accepts it within ten days.";
+    let md = markdown(&para_with(r#"<w:outlineLvl w:val="1"/>"#, text));
+    assert_eq!(md.trim(), text);
+}
+
+#[test]
 fn a_cell_keeps_paragraphs_that_repeat() {
     let cell = |lines: &[&str]| {
         let paragraphs: String = lines.iter().map(|text| para_with("", text)).collect();

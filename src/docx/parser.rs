@@ -638,6 +638,8 @@ impl DocxParser {
         };
         // Whether the paragraph mark is hidden, where its own properties say.
         let mut mark_hidden: Option<bool> = None;
+        // The outline level the paragraph sets itself, over its style's.
+        let mut own_level: Option<u8> = None;
         // Inside the formatting a tracked change replaced (`w:pPrChange`, `w:rPrChange`).
         let mut replaced_depth: u32 = 0;
         let mut current_style = TextStyle::default();
@@ -763,6 +765,9 @@ impl DocxParser {
                                 }
                             }
                         }
+                    }
+                    "w:outlineLvl" if in_ppr => {
+                        own_level = get_attr(e, "w:val").and_then(|val| val.parse().ok());
                     }
                     "w:jc" if in_ppr => {
                         for attr in e.attributes().flatten() {
@@ -1160,6 +1165,12 @@ impl DocxParser {
                 _ => {}
             }
             buf.clear();
+        }
+
+        // A level the paragraph sets itself puts it in the outline as a style's does
+        // (ECMA-376 Part 1, 17.3.1.20): 0 to 8 are its levels, 9 is body text.
+        if let Some(level) = own_level {
+            para.heading = crate::model::HeadingLevel::from_number(level.saturating_add(1));
         }
 
         // Parse numbering (list info)

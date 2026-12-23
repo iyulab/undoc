@@ -33,6 +33,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **DOCX: a table cell keeps every paragraph.** One that repeated the paragraph before it was dropped, and so was the
   second half of a cell whose halves are alike: a cell of `3,520`, `0`, `0`, `0`, `17,542` came out as `3,520`, `0`,
   `17,542`, its values no longer in line with the labels beside them.
+- **DOCX: a paragraph that sets its own outline level is a heading.** `w:outlineLvl` was read from styles only, so the
+  headings of a document that formats them by hand -- as one converted from a web page does -- were body text
+  (ECMA-376 17.3.1.20). Level 9 on a paragraph makes body text of a heading style. `.doc` files were read this way.
 - **DOCX: a list defined through a numbering style has its markers** (`w:numStyleLink`, `w:styleLink`), and neither the
   numbering a paragraph had before a tracked change nor that of a text box in it is taken for its own.
 
