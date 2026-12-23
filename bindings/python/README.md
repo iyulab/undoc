@@ -171,7 +171,7 @@ itself, and never `ErrorKind.NONE` (which means success).
 
 #### Conversion Methods
 
-- `to_markdown(frontmatter=False, escape_special=True, paragraph_spacing=True, refine=False, *, ...)` - Convert to Markdown (`escape_special=False` writes text without escaping Markdown special characters). Keyword-only, all defaulting to the library's own values: `image_path_prefix`, `include_images`, `table_fallback` (`"markdown"`, `"html"`, `"repeat"`), `max_heading_level` (1-6), `preserve_line_breaks`, `include_empty_paragraphs`, `list_marker`, `cleanup` (`None`, `"minimal"`, `"standard"`, `"aggressive"`), `revision_handling` (`"accept_all"`, `"reject_all"`, `"show_markup"`), `strip_redundant_emphasis_in_headings`, `emit_page_breaks`, `include_headers_footers`, `callout_blockquote`, `section_markers` (`"none"`, `"comment"`). A value the library cannot honour raises `UndocError` with `ErrorKind.INVALID_ARGUMENT`.
+- `to_markdown(frontmatter=False, escape_special=True, paragraph_spacing=True, refine=False, *, ...)` - Convert to Markdown (`escape_special=False` writes text without escaping Markdown special characters). Keyword-only, all defaulting to the library's own values: `image_path_prefix`, `include_images`, `table_fallback` (`"markdown"`, `"html"`, `"repeat"`), `max_heading_level` (1-6), `preserve_line_breaks`, `include_empty_paragraphs`, `list_marker`, `cleanup` (`None`, `"minimal"`, `"standard"`, `"aggressive"`), `revision_handling` (`"accept_all"`, `"reject_all"`, `"show_markup"`), `strip_redundant_emphasis_in_headings`, `emit_page_breaks`, `include_headers_footers`, `include_hidden`, `callout_blockquote`, `section_markers` (`"none"`, `"comment"`). A value the library cannot honour raises `UndocError` with `ErrorKind.INVALID_ARGUMENT`.
 - `to_text()` - Convert to plain text
 - `to_json(compact=False)` - Convert to JSON
 - `plain_text()` - Get plain text (fast extraction)
@@ -185,6 +185,7 @@ itself, and never `ErrorKind.NONE` (which means success).
 
 #### Tables
 
+- `hidden_content` - How much of the document is hidden, and so left out of Markdown, text and tables: `{"sections", "characters", "images"}` — hidden sheets or slides, characters of hidden text, and pictures in it. `to_markdown(include_hidden=True)` keeps it; JSON always has it, marked.
 - `get_tables(tsv=False)` - Every table as CSV (RFC 4180), or tab-separated with `tsv=True`, in reading order: `{"section", "index", "text"}` — the section (a sheet, a slide, a document section), the table's place among that section's tables (from 1), and the text. A table nested in a cell is a table of its own, right after the one that holds it. A merged cell's text is in its top-left position and the positions it covers are empty, so every record has the same number of fields: `pandas.read_csv(io.StringIO(t["text"]))` reads one.
 
 #### Resource Methods

@@ -474,7 +474,7 @@ pub(super) fn read_chpx(word_document: &[u8], plc: FcLcb) -> ChpxIndex {
                         SPRM_C_F_BOLD => props.bold = toggle(op),
                         SPRM_C_F_ITALIC => props.italic = toggle(op),
                         SPRM_C_F_STRIKE => props.strike = toggle(op),
-                        SPRM_C_F_VANISH => props.hidden = toggle(op),
+                        SPRM_C_F_VANISH => props.set_vanish(op),
                         SPRM_C_F_STRIKE_RM => props.deleted = toggle(op),
                         SPRM_C_F_R_MARK => props.inserted = toggle(op),
                         SPRM_C_KUL => props.underline = op.first().is_some_and(|&b| b != 0),

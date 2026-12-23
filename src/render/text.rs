@@ -8,10 +8,12 @@ use super::options::RenderOptions;
 
 /// Convert a Document to plain text.
 pub fn to_text(doc: &Document, options: &RenderOptions) -> Result<String> {
+    let doc = &*doc.as_rendered(options.include_hidden);
     let mut output = String::new();
 
     // Render each section
-    for (i, section) in doc.sections.iter().enumerate() {
+    let shown = doc.sections.iter().filter(|s| s.visibility.is_visible());
+    for (i, section) in shown.enumerate() {
         if i > 0 && options.paragraph_spacing {
             output.push_str("\n\n");
         }

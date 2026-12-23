@@ -9,6 +9,7 @@ use colored::*;
 use indicatif::{ProgressBar, ProgressStyle};
 use std::io::{self, Write};
 use std::path::PathBuf;
+use undoc::model::HiddenContent;
 use undoc::render::{CleanupPreset, HeadingConfig, JsonFormat, RenderOptions, TableFallback};
 use unparser_shared::cli_update::{self, Tool, UpdateCheck};
 use unparser_shared::fs_path;
@@ -82,6 +83,10 @@ struct Cli {
     /// link/image paths, frontmatter, section anchors)
     #[arg(long, global = true)]
     refine: bool,
+
+    /// Write hidden content too (for default conversion): hidden text, sheets and slides
+    #[arg(long)]
+    include_hidden: bool,
 }
 
 #[derive(Subcommand)]
@@ -139,6 +144,11 @@ enum Commands {
         /// No effect on DOCX documents.
         #[arg(long)]
         section_markers: bool,
+
+        /// Write hidden content too: hidden text, hidden sheets and hidden slides. Left out by
+        /// default, as the application that opens the document does, and reported.
+        #[arg(long)]
+        include_hidden: bool,
     },
 
     /// Convert a document to Markdown
@@ -191,6 +201,11 @@ enum Commands {
         /// No effect on DOCX documents.
         #[arg(long)]
         section_markers: bool,
+
+        /// Write hidden content too: hidden text, hidden sheets and hidden slides. Left out by
+        /// default, as the application that opens the document does, and reported.
+        #[arg(long)]
+        include_hidden: bool,
     },
 
     /// Convert a document to plain text
@@ -210,6 +225,11 @@ enum Commands {
         /// effect since plain text output is not markdown.
         #[arg(long)]
         refine: bool,
+
+        /// Write hidden content too: hidden text, hidden sheets and hidden slides. Left out by
+        /// default, as the application that opens the document does, and reported.
+        #[arg(long)]
+        include_hidden: bool,
     },
 
     /// Convert a document to JSON
@@ -261,6 +281,11 @@ enum Commands {
         /// Write tab-separated values (.tsv) instead of CSV
         #[arg(long)]
         tsv: bool,
+
+        /// Write hidden content too: hidden text, hidden sheets and hidden slides. Left out by
+        /// default, as the application that opens the document does, and reported.
+        #[arg(long)]
+        include_hidden: bool,
     },
 
     /// Update undoc to the latest version
@@ -373,6 +398,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 include_headers_footers: false,
                 lossless: false,
                 section_markers: false,
+                include_hidden: cli.include_hidden,
             });
         } else {
             // No input provided, show help
@@ -396,6 +422,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             include_headers_footers,
             lossless,
             section_markers,
+            include_hidden,
         } => {
             let resolved: Vec<OutputFormat> = if all {
                 vec![
@@ -426,6 +453,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 include_headers_footers,
                 lossless,
                 section_markers,
+                include_hidden,
             })?;
         }
 
@@ -441,6 +469,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             include_headers_footers,
             lossless,
             section_markers,
+            include_hidden,
         } => {
             let pb = create_spinner("Parsing document...");
 
@@ -459,6 +488,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 .with_frontmatter(frontmatter)
                 .with_table_fallback(table_mode.into())
                 .with_max_heading(max_heading)
+                .with_include_hidden(include_hidden)
                 .with_heading_config(heading_config);
 
             if section_markers {
@@ -478,6 +508,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
 
             pb.finish_and_clear();
             write_output(output.as_ref(), &markdown)?;
+            report_hidden(doc.hidden_content(), include_hidden);
 
             if let Some(path) = &output {
                 println!(
@@ -493,6 +524,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             output,
             cleanup,
             refine,
+            include_hidden,
         } => {
             let pb = create_spinner("Parsing document...");
 
@@ -504,7 +536,9 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             // so this is a no-op for output today, but keeps the three
             // commands aligned for future heading-aware text rendering.
             let heading_config = HeadingConfig::default().with_default_style_mapping();
-            let mut options = RenderOptions::new().with_heading_config(heading_config);
+            let mut options = RenderOptions::new()
+                .with_include_hidden(include_hidden)
+                .with_heading_config(heading_config);
             if let Some(mode) = cleanup {
                 if let Some(preset) = mode.to_preset() {
                     options = options.with_cleanup_preset(preset);
@@ -520,6 +554,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
 
             pb.finish_and_clear();
             write_output(output.as_ref(), &text)?;
+            report_hidden(doc.hidden_content(), include_hidden);
 
             if let Some(path) = &output {
                 println!(
@@ -577,6 +612,9 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             println!("{}: {:?}", "Format".bold(), format);
             println!("{}: {}", "Sections".bold(), doc.sections.len());
             println!("{}: {}", "Resources".bold(), doc.resources.len());
+            if let Some(hidden) = describe_hidden(doc.hidden_content()) {
+                println!("{}: {}", "Hidden".bold(), hidden);
+            }
 
             if let Some(ref title) = doc.metadata.title {
                 println!("{}: {}", "Title".bold(), title);
@@ -635,8 +673,13 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             }
         }
 
-        Commands::Tables { input, output, tsv } => {
-            run_tables(&input, output.as_deref(), tsv)?;
+        Commands::Tables {
+            input,
+            output,
+            tsv,
+            include_hidden,
+        } => {
+            run_tables(&input, output.as_deref(), tsv, include_hidden)?;
         }
 
         Commands::Update { check, force } => {
@@ -666,6 +709,7 @@ struct ConvertParams<'a> {
     include_headers_footers: bool,
     lossless: bool,
     section_markers: bool,
+    include_hidden: bool,
 }
 
 fn run_convert(p: ConvertParams<'_>) -> Result<(), Box<dyn std::error::Error>> {
@@ -692,6 +736,7 @@ fn run_convert(p: ConvertParams<'_>) -> Result<(), Box<dyn std::error::Error>> {
     };
     let mut options = base
         .with_frontmatter(true)
+        .with_include_hidden(p.include_hidden)
         .with_heading_config(heading_config);
     if p.no_images {
         // The files are not written, so the references must not be rendered either --
@@ -763,9 +808,38 @@ fn run_convert(p: ConvertParams<'_>) -> Result<(), Box<dyn std::error::Error>> {
             image_count,
             media_count
         );
+        // JSON has the hidden content, marked.
+        if summary.md_path.is_some() || summary.txt_path.is_some() {
+            report_hidden(summary.hidden, p.include_hidden);
+        }
     }
 
     Ok(())
+}
+
+/// Say on standard error what the output leaves out, so that nothing is dropped unnoticed and
+/// piped output stays the document alone.
+fn report_hidden(hidden: HiddenContent, included: bool) {
+    if included {
+        return;
+    }
+    if let Some(hidden) = describe_hidden(hidden) {
+        eprintln!("Left out hidden content: {hidden} (--include-hidden to keep it)");
+    }
+}
+
+/// How much is hidden in words, or nothing where nothing is.
+fn describe_hidden(hidden: HiddenContent) -> Option<String> {
+    let parts: Vec<String> = [
+        (hidden.sections, "sheet or slide", "sheets or slides"),
+        (hidden.characters, "character of text", "characters of text"),
+        (hidden.images, "picture", "pictures"),
+    ]
+    .into_iter()
+    .filter(|(n, _, _)| *n > 0)
+    .map(|(n, one, many)| format!("{n} {}", if n == 1 { one } else { many }))
+    .collect();
+    (!parts.is_empty()).then(|| parts.join(", "))
 }
 
 fn print_version() {
@@ -937,11 +1011,13 @@ fn run_tables(
     input: &std::path::Path,
     output: Option<&std::path::Path>,
     tsv: bool,
+    include_hidden: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let doc = undoc::parse_file(input)?;
 
     let (delimiter, extension) = if tsv { ('\t', "tsv") } else { (',', "csv") };
     let tables: Vec<(usize, usize, String)> = doc
+        .as_rendered(include_hidden)
         .tables()
         .map(|(section, n, table)| (section, n, table.to_delimited(delimiter)))
         .collect();
@@ -966,6 +1042,7 @@ fn run_tables(
             );
         }
     }
+    report_hidden(doc.hidden_content(), include_hidden);
     Ok(())
 }
 

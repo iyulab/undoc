@@ -14,8 +14,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the library failed -- and each release has a command-line binary and a C-ABI library for them. The Linux (glibc)
   library asks for glibc 2.35, as the x64 one does.
 
+- **How much of a document is hidden**: `Document::hidden_content()` counts the hidden sheets or slides, the characters
+  of hidden text and the pictures in it -- `undoc_hidden_content` in the C ABI, `GetHiddenContent()` in C#,
+  `hidden_content` in Python, `hiddenContent()` in JavaScript, and a line of `undoc info`. The README has a table of
+  what is left out and what is not.
+
 ### Fixed
 
+- **DOCX: the formatting a paragraph or a run had before a tracked change is not its formatting.** What
+  `w:pPrChange` and `w:rPrChange` keep was read over the current properties: text once bold was bold.
+- **`.doc`: text shown in a paragraph of a hidden style is read.** Such a run reverses what its style says
+  (`sprmCFVanish` 0x81), which was taken for hidden text and dropped.
 - **A paragraph numbered by its style is a list item, and a numbered heading says its number.** Only a paragraph's own
   numbering was read, so the items of `List Bullet` and `List Number` were plain paragraphs and the number of a heading
   (`제1장`, `1.2`) was nowhere. In DOCX the list comes from the style and the styles it is based on, at the level tied to
@@ -26,6 +35,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking: what a document hides is left out of Markdown, plain text and extracted tables.** Hidden text in DOCX
+  (`w:vanish`, on the run or through its styles), hidden and very hidden sheets in XLSX and XLS, and hidden slides in
+  PPTX and PPT were written like the rest, with nothing to tell them apart. They are now marked in the model and in
+  JSON (`hidden`, `visibility`), and `RenderOptions::include_hidden` -- `--include-hidden`, `include_hidden`,
+  `IncludeHidden` -- writes them as before. The commands say on standard error what they left out. Hidden text of
+  `.doc` files, which was dropped, is marked too, and is found where a style hides it.
+- **Breaking: `render_section_to_string` takes `follows`**, whether another section was written before this one. It was
+  taken from the section's number, which is wrong once the first sheet or slide is left out.
 - **A paragraph in a heading style is a heading in Markdown when it is numbered or bulleted too**: `## 1.2 Scope`, the
   number before the text as the document shows it. It was a list item, and its heading was lost. A bullet is not
   written. A paragraph whose text reads as a list item or as running text stays an item.

@@ -40,6 +40,14 @@ fn slide_persist(persist: u32, slide_id: u32) -> Vec<u8> {
     record(0, 0, 0x03F3, &d)
 }
 
+/// `SlideShowSlideInfoAtom` ([MS-PPT] 2.6.6): the slide time, the sound, the effect and its
+/// direction, then the flags -- advancing by hand, always set here, and hidden -- and the speed.
+fn show_info(hidden: bool) -> [u8; 16] {
+    let mut info = [0u8; 16];
+    info[10] = 0x01 | if hidden { 0x04 } else { 0 };
+    info
+}
+
 /// A slide: its outline texts (kind, text), the shapes on it in drawing order, and notes.
 struct Slide {
     outline: Vec<(u32, &'static str)>,
@@ -47,6 +55,8 @@ struct Slide {
     notes: Option<&'static str>,
     /// Hyperlinks over outline texts: (outline index, begin, end, target).
     links: Vec<(usize, u32, u32, &'static str)>,
+    /// Whether the show passes over it.
+    hidden: bool,
 }
 
 enum Shape {
@@ -199,7 +209,15 @@ fn build_with(slides: &[Slide], encrypted: bool, store: &[Entry]) -> Vec<u8> {
         let drawing = container(0xF004, 0, &shapes);
         objects.push((
             slide_ref,
-            container(0x03EE, 0, &[record(0, 0, 0x03EF, &atom), drawing]),
+            container(
+                0x03EE,
+                0,
+                &[
+                    record(0, 0, 0x03EF, &atom),
+                    record(0, 0, 0x03F9, &show_info(slide.hidden)),
+                    drawing,
+                ],
+            ),
         ));
         if let Some(notes) = slide.notes {
             let body = container(0xF00D, 0, &[text_header(2), chars(notes)]);
@@ -291,6 +309,7 @@ fn slides_read_in_order_with_titles_as_headings_and_text_boxes_in_drawing_order(
                 outline: vec![(6, "Quarterly review"), (5, "Prepared for the board")],
                 shapes: vec![Shape::Outline(0), Shape::Outline(1)],
                 notes: None,
+                hidden: false,
                 links: vec![],
             },
             Slide {
@@ -301,6 +320,7 @@ fn slides_read_in_order_with_titles_as_headings_and_text_boxes_in_drawing_order(
                     Shape::Outline(1),
                 ],
                 notes: Some("Mention the one-off."),
+                hidden: false,
                 links: vec![],
             },
         ],
@@ -341,6 +361,7 @@ fn outline_text_no_shape_references_is_still_read() {
             outline: vec![(0, "Title only in the outline")],
             shapes: vec![],
             notes: None,
+            hidden: false,
             links: vec![],
         }],
         false,
@@ -358,6 +379,7 @@ fn a_vertical_tab_breaks_a_line_within_a_paragraph() {
             outline: vec![],
             shapes: vec![Shape::TextBox("one\u{0B}two")],
             notes: None,
+            hidden: false,
             links: vec![],
         }],
         false,
@@ -392,6 +414,7 @@ fn the_library_entry_points_read_a_ppt() {
             outline: vec![(0, "Agenda")],
             shapes: vec![Shape::Outline(0)],
             notes: None,
+            hidden: false,
             links: vec![],
         }],
         false,
@@ -408,6 +431,7 @@ fn a_linked_range_becomes_a_link_run() {
             outline: vec![(1, "See the site now\rNext")],
             shapes: vec![Shape::Outline(0)],
             notes: None,
+            hidden: false,
             links: vec![(0, 4, 12, "https://example.com/")],
         }],
         false,
@@ -464,6 +488,7 @@ fn a_picture_shape_becomes_an_image_between_the_texts_drawn_around_it() {
                 Shape::TextBox("after"),
             ],
             notes: None,
+            hidden: false,
             links: vec![],
         }],
         false,
@@ -499,6 +524,7 @@ fn a_picture_on_several_slides_is_one_resource() {
         outline: vec![],
         shapes: vec![Shape::Picture(1, alt)],
         notes: None,
+        hidden: false,
         links: vec![],
     };
     let doc = PptParser::from_bytes(build_with(
@@ -532,6 +558,7 @@ fn an_emptied_slot_or_a_missing_entry_shows_no_picture() {
                 Shape::TextBox("still read"),
             ],
             notes: None,
+            hidden: false,
             links: vec![],
         }],
         false,
@@ -552,6 +579,7 @@ fn a_picture_renders_as_an_image_in_markdown() {
             outline: vec![],
             shapes: vec![Shape::Picture(1, Some("Org chart"))],
             notes: None,
+            hidden: false,
             links: vec![],
         }],
         false,
@@ -597,6 +625,7 @@ fn slide_with(shapes: Vec<Shape>) -> Slide {
         outline: vec![],
         shapes,
         notes: None,
+        hidden: false,
         links: vec![],
     }
 }
@@ -770,4 +799,24 @@ fn the_same_presentation_gives_the_same_output_every_time() {
         .parse()
         .unwrap()
     });
+}
+
+#[test]
+fn a_slide_the_show_passes_over_is_marked() {
+    use crate::model::Visibility;
+    let slide = |text, hidden| Slide {
+        hidden,
+        ..slide_with(vec![Shape::TextBox(text)])
+    };
+    let doc = PptParser::from_bytes(build(
+        &[slide("shown", false), slide("backup", true)],
+        false,
+    ))
+    .unwrap()
+    .parse()
+    .unwrap();
+    let states: Vec<Visibility> = doc.sections.iter().map(|s| s.visibility).collect();
+    assert_eq!(states, [Visibility::Visible, Visibility::Hidden]);
+    assert_eq!(texts(&doc.sections[1])[0].0, "backup");
+    assert!(!doc.plain_text().contains("backup"));
 }

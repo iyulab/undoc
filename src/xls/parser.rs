@@ -11,7 +11,7 @@ use crate::codepage;
 use crate::detect::FormatType;
 use crate::error::{Error, Result};
 use crate::model::{
-    Block, Cell, Document, Metadata, Paragraph, Resource, Section, TextRun, TextStyle,
+    Block, Cell, Document, Metadata, Paragraph, Resource, Section, TextRun, TextStyle, Visibility,
 };
 use crate::sheet::{self, MergeRange, SheetTableBuilder};
 
@@ -83,7 +83,7 @@ impl Text {
 #[derive(Clone)]
 struct Globals {
     biff: Biff,
-    sheets: Vec<(String, usize)>,
+    sheets: Vec<(String, Visibility, usize)>,
     strings: Vec<String>,
     /// Number format of each cell format (XF), by XF index.
     xf_formats: Vec<u16>,
@@ -184,13 +184,13 @@ impl XlsParser {
             ));
         };
 
-        let sheets: Vec<(Option<String>, Globals, usize)> = match kind {
+        let sheets: Vec<(Option<String>, Visibility, Globals, usize)> = match kind {
             WORKBOOK_GLOBALS | WORKBOOK_BIFF4 => {
                 let globals = scan(stream, 0, biff, None)?;
                 let mut sheets = Vec::new();
-                for (name, offset) in &globals.sheets {
+                for (name, visibility, offset) in &globals.sheets {
                     if biff >= Biff::V5 {
-                        sheets.push((Some(name.clone()), globals.clone(), *offset));
+                        sheets.push((Some(name.clone()), *visibility, globals.clone(), *offset));
                         continue;
                     }
                     // A BIFF4 workbook's sheets each carry their own formats; charts and
@@ -205,13 +205,16 @@ impl XlsParser {
                         .map(|(_, kind)| kind);
                     if matches!(sheet_kind, Some(WORKSHEET | MACRO_SHEET)) {
                         let own = scan(stream, *offset, biff, Some(globals.codepage))?;
-                        sheets.push((Some(name.clone()), own, *offset));
+                        sheets.push((Some(name.clone()), *visibility, own, *offset));
                     }
                 }
                 sheets
             }
             // A workbook of one worksheet (Excel 2.x–4.0): no globals, no sheet name.
-            WORKSHEET | MACRO_SHEET => vec![(None, scan(stream, 0, biff, None)?, 0)],
+            WORKSHEET | MACRO_SHEET => {
+                let own = scan(stream, 0, biff, None)?;
+                vec![(None, Visibility::Visible, own, 0)]
+            }
             CHART => Vec::new(),
             other => {
                 return Err(Error::UnsupportedFormat(format!(
@@ -224,9 +227,10 @@ impl XlsParser {
         // The resource a picture of the workbook's blip store became, by its index: a picture
         // drawn on several sheets is one resource.
         let mut resources: HashMap<u32, Option<String>> = HashMap::new();
-        for (index, (name, globals, offset)) in sheets.into_iter().enumerate() {
+        for (index, (name, visibility, globals, offset)) in sheets.into_iter().enumerate() {
             let mut section = Section::new(index);
             section.name = name;
+            section.visibility = visibility;
             let table = read_sheet(stream, offset, &globals)?;
             if !table.rows.is_empty() {
                 section.add_block(Block::Table(table));
@@ -284,7 +288,7 @@ fn open_container(data: &[u8]) -> Result<(Vec<u8>, Metadata)> {
 fn scan(stream: &[u8], offset: usize, biff: Biff, inherited: Option<u16>) -> Result<Globals> {
     let mut codepage = None;
     let mut charsets: Vec<u8> = Vec::new();
-    let mut sheets: Vec<(Text, usize)> = Vec::new();
+    let mut sheets: Vec<(Text, Visibility, usize)> = Vec::new();
     let mut formats: Vec<(u16, Text)> = Vec::new();
     let mut drawing_group: Vec<u8> = Vec::new();
     let mut globals = Globals {
@@ -327,7 +331,12 @@ fn scan(stream: &[u8], offset: usize, biff: Biff, inherited: Option<u16>) -> Res
             }
             rec::BOUNDSHEET8 if biff >= Biff::V5 => {
                 let offset = c.u32()? as usize;
-                let _visibility = c.u8()?;
+                // `hsState` ([MS-XLS] 2.4.28): the low two bits.
+                let visibility = match c.u8()? & 0x03 {
+                    1 => Visibility::Hidden,
+                    2 => Visibility::VeryHidden,
+                    _ => Visibility::Visible,
+                };
                 let kind = c.u8()?;
                 let name = if biff == Biff::V8 {
                     Text::Decoded(c.short_unicode_string()?)
@@ -336,13 +345,13 @@ fn scan(stream: &[u8], offset: usize, biff: Biff, inherited: Option<u16>) -> Res
                 };
                 // 0 is a worksheet; charts, macro sheets and VBA modules hold no cell grid.
                 if kind == 0 {
-                    sheets.push((name, offset));
+                    sheets.push((name, visibility, offset));
                 }
             }
             rec::SHEETHDR if biff == Biff::V4 => {
                 let _length = c.u32()?;
                 let name = Text::Bytes(c.byte_string8()?);
-                sheets.push((name, records.position()));
+                sheets.push((name, Visibility::Visible, records.position()));
             }
             // The drawing group's data runs on across the records that continue it — and across
             // consecutive `MsoDrawingGroup` records of its own.
@@ -402,7 +411,7 @@ fn scan(stream: &[u8], offset: usize, biff: Biff, inherited: Option<u16>) -> Res
         .unwrap_or(1252);
     globals.sheets = sheets
         .into_iter()
-        .map(|(name, offset)| (name.resolve(globals.codepage), offset))
+        .map(|(name, visibility, offset)| (name.resolve(globals.codepage), visibility, offset))
         .collect();
     globals.formats = formats
         .into_iter()

@@ -61,6 +61,8 @@ pub struct RunProps {
     pub font_size: Option<u32>,
     pub color: Option<String>,
     pub highlight: Option<String>,
+    /// Hidden text (`w:vanish`).
+    pub hidden: Option<bool>,
 }
 
 impl RunProps {
@@ -76,6 +78,7 @@ impl RunProps {
             size: self.font_size,
             color: self.color.clone(),
             highlight: self.highlight.clone(),
+            hidden: self.hidden.unwrap_or(false),
             ..Default::default()
         }
     }
@@ -105,6 +108,9 @@ impl RunProps {
         }
         if other.highlight.is_some() {
             self.highlight = other.highlight.clone();
+        }
+        if other.hidden.is_some() {
+            self.hidden = other.hidden;
         }
     }
 }
@@ -250,6 +256,10 @@ impl StyleMap {
                             "w:strike" if in_rpr => {
                                 let val = get_bool_attr(&e, "w:val");
                                 style.run_props.strike = Some(val.unwrap_or(true));
+                            }
+                            "w:vanish" if in_rpr => {
+                                let val = get_bool_attr(&e, "w:val");
+                                style.run_props.hidden = Some(val.unwrap_or(true));
                             }
                             "w:sz" if in_rpr => {
                                 for attr in e.attributes().flatten() {

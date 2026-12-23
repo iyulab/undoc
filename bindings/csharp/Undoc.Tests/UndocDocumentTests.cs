@@ -460,6 +460,35 @@ public class TableTextTests
     }
 }
 
+public class HiddenContentTests
+{
+    [Fact]
+    public void HiddenText_IsCounted_AndKeptOnRequest()
+    {
+        NativeTestSupport.EnsureNativeLibraryPrepared();
+        using var doc = UndocDocument.ParseBytes(NativeTestSupport.CreateDocxBytes(
+            "<w:p><w:r><w:t>shown</w:t></w:r>"
+            + "<w:r><w:rPr><w:vanish/></w:rPr><w:t>secret</w:t></w:r></w:p>",
+            relationships: ""));
+
+        Assert.Equal("shown", doc.ToMarkdown().Trim());
+        Assert.Equal("shownsecret", doc.ToMarkdown(new MarkdownOptions { IncludeHidden = true }).Trim());
+        var hidden = doc.GetHiddenContent();
+        Assert.Equal(6, hidden.Characters);
+        Assert.Equal(0, hidden.Sections);
+        Assert.Equal(0, hidden.Images);
+        Assert.False(hidden.IsEmpty);
+    }
+
+    [Fact]
+    public void ADocumentWithNothingHidden_IsEmpty()
+    {
+        NativeTestSupport.EnsureNativeLibraryPrepared();
+        using var doc = UndocDocument.ParseBytes(NativeTestSupport.CreateMinimalDocxBytes("All shown"));
+        Assert.True(doc.GetHiddenContent().IsEmpty);
+    }
+}
+
 public class RenderSectionTests
 {
     /// <summary>72 dpi: a slide point is a pixel, and the default slide is 10 × 7.5 inches.</summary>

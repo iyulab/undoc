@@ -6,7 +6,7 @@ use crate::container::OoxmlContainer;
 use crate::error::Result;
 use crate::model::{
     Block, Cell, Document, HeadingLevel, ListInfo, ListType, Metadata, Paragraph, Resource,
-    ResourceRole, Row, Section, Table, TextRun, TextStyle,
+    ResourceRole, Row, Section, Table, TextRun, TextStyle, Visibility,
 };
 use std::collections::HashMap;
 #[cfg(not(target_arch = "wasm32"))]
@@ -249,6 +249,9 @@ impl PptxParser {
             let slide_rels = slide_full_rels.into_targets_by_id();
 
             if let Some(xml) = self.container.read_xml_optional(&slide_path)? {
+                if !is_shown(&xml) {
+                    section.visibility = Visibility::Hidden;
+                }
                 // The slide's own background picture. A background a slide takes from its
                 // layout or master is template decoration, like the other layout and
                 // master media, and is not referenced.
@@ -1713,6 +1716,26 @@ fn is_vertically_covered(e: &quick_xml::events::BytesStart<'_>) -> bool {
     e.attributes()
         .flatten()
         .any(|a| a.key.local_name().as_ref() == "vMerge" && is_true(a.value.as_ref()))
+}
+
+/// Whether the slide show shows the slide: `p:sld` says `show="0"` where it does not (ECMA-376
+/// Part 1, 19.3.1.38).
+fn is_shown(slide: &str) -> bool {
+    let mut reader = crate::decode::reader_for(slide);
+    let mut buf = Vec::new();
+    loop {
+        match reader.read_event_into(&mut buf) {
+            Ok(quick_xml::events::Event::Start(e)) | Ok(quick_xml::events::Event::Empty(e)) => {
+                return !e
+                    .attributes()
+                    .flatten()
+                    .any(|a| a.key.as_ref() == "show" && !is_true(a.value.as_ref()));
+            }
+            Ok(quick_xml::events::Event::Eof) | Err(_) => return true,
+            _ => {}
+        }
+        buf.clear();
+    }
 }
 
 fn is_true(value: &str) -> bool {

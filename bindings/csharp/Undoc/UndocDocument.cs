@@ -180,6 +180,12 @@ public class MarkdownOptions
     /// <summary>Render DOCX section headers and footers. Default: <see langword="false"/>.</summary>
     public bool IncludeHeadersFooters { get; set; } = false;
 
+    /// <summary>
+    /// Render hidden text, sheets and slides like the rest. Default: <see langword="false"/> —
+    /// they are left out, and <see cref="UndocDocument.GetHiddenContent"/> says how much that was.
+    /// </summary>
+    public bool IncludeHidden { get; set; } = false;
+
     /// <summary>A 1×1 table of emphasized text as a blockquote. Default: <see langword="false"/>.</summary>
     public bool CalloutBlockquote { get; set; } = false;
 
@@ -227,6 +233,7 @@ public class MarkdownOptions
                 StripRedundantEmphasisInHeadings,
                 EmitPageBreaks,
                 IncludeHeadersFooters,
+                IncludeHidden,
                 CalloutBlockquote,
                 SectionMarkers switch
                 {
@@ -257,6 +264,7 @@ internal sealed record RenderOptionsJson(
     [property: JsonPropertyName("strip_redundant_emphasis_in_headings")] bool StripRedundantEmphasisInHeadings,
     [property: JsonPropertyName("emit_page_breaks")] bool EmitPageBreaks,
     [property: JsonPropertyName("include_headers_footers")] bool IncludeHeadersFooters,
+    [property: JsonPropertyName("include_hidden")] bool IncludeHidden,
     [property: JsonPropertyName("callout_blockquote")] bool CalloutBlockquote,
     [property: JsonPropertyName("section_markers")] string SectionMarkers);
 
@@ -462,7 +470,8 @@ public class UndocDocument : IDisposable
     /// Each table is CSV (RFC 4180), or tab-separated when <paramref name="tsv"/> is true: a
     /// merged cell's text is in its top-left position and the positions it covers are empty,
     /// so every record has the same number of fields; records end with CRLF. A table nested
-    /// in a cell is a table of its own, right after the one that holds it.
+    /// in a cell is a table of its own, right after the one that holds it. Hidden sheets,
+    /// slides and text are left out.
     /// </remarks>
     /// <param name="tsv">Tab-separated instead of comma-separated.</param>
     /// <returns>The tables with their section and place in it; empty when there are none.</returns>
@@ -477,6 +486,26 @@ public class UndocDocument : IDisposable
             NativeMethods.undoc_free_string);
         return JsonSerializer.Deserialize(json, UndocJsonContext.Default.TableTextArray)
             ?? throw new UndocException("Failed to deserialize tables");
+    }
+
+    /// <summary>
+    /// How much of the document is hidden: what Markdown, text and tables leave out.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="MarkdownOptions.IncludeHidden"/> keeps it in Markdown, and
+    /// <see cref="ToJson"/> always has it, marked.
+    /// </remarks>
+    public HiddenContent GetHiddenContent()
+    {
+        ThrowIfDisposed();
+        var ptr = NativeMethods.undoc_hidden_content(_handle);
+        var json = CopyAndFreeRequiredNativeUtf8String(
+            ptr,
+            "Failed to get hidden content",
+            NativeFailure,
+            NativeMethods.undoc_free_string);
+        return JsonSerializer.Deserialize(json, UndocJsonContext.Default.HiddenContent)
+            ?? throw new UndocException("Failed to deserialize hidden content");
     }
 
     /// <summary>

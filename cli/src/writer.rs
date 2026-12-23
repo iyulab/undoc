@@ -13,7 +13,7 @@ use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 use undoc::detect::FormatType;
-use undoc::model::{Document, Section};
+use undoc::model::{Document, HiddenContent, Section};
 use undoc::render::{
     clean_text, refine, render_section_to_string, to_json, to_markdown, to_text, JsonFormat,
     RenderOptions,
@@ -48,6 +48,8 @@ pub struct WriteSummary {
     pub word_count: usize,
     /// Number of sections written.
     pub section_count: usize,
+    /// What the document has hidden, whether or not it was written.
+    pub hidden: HiddenContent,
 }
 
 /// Fan-out writer that produces Markdown, text, and/or JSON for a document.
@@ -78,6 +80,7 @@ impl<'a> MultiFormatWriter<'a> {
 
         let mut summary = WriteSummary {
             section_count: doc.sections.len(),
+            hidden: doc.hidden_content(),
             ..Default::default()
         };
 
@@ -143,6 +146,9 @@ pub struct StreamingWriter {
     image_map: HashMap<String, String>,
     word_count: usize,
     section_index: usize,
+    /// Whether a section has been written, rather than left out as hidden.
+    any_shown: bool,
+    hidden: HiddenContent,
 }
 
 impl StreamingWriter {
@@ -194,6 +200,8 @@ impl StreamingWriter {
             image_map,
             word_count: 0,
             section_index: 0,
+            any_shown: false,
+            hidden: HiddenContent::default(),
         })
     }
 
@@ -201,12 +209,36 @@ impl StreamingWriter {
     pub fn write_section(&mut self, section: &Section) -> io::Result<()> {
         let idx = self.section_index;
         self.section_index += 1;
+        self.hidden += section.hidden_content();
+        let rendered = section.as_rendered(self.render_opts.include_hidden);
+        if rendered.visibility.is_visible() {
+            self.write_shown(&rendered, idx)?;
+        }
+
+        // JSON has every section, the hidden ones marked.
+        if let Some(ref mut json) = self.json {
+            if !self.json_first_section {
+                write!(json, ",")?;
+            }
+            let section_json = serde_json::to_string(section)
+                .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+            write!(json, "{}", section_json)?;
+            self.json_first_section = false;
+        }
+
+        Ok(())
+    }
+
+    /// Write a section that is shown as Markdown and as plain text.
+    fn write_shown(&mut self, section: &Section, idx: usize) -> io::Result<()> {
+        let follows = std::mem::replace(&mut self.any_shown, true);
 
         // Markdown
         if let Some(ref mut md) = self.md {
             let rendered = render_section_to_string(
                 section,
                 idx,
+                follows,
                 self.doc_format,
                 &self.render_opts,
                 &self.image_map,
@@ -240,17 +272,6 @@ impl StreamingWriter {
                     _ => {}
                 }
             }
-        }
-
-        // JSON
-        if let Some(ref mut json) = self.json {
-            if !self.json_first_section {
-                write!(json, ",")?;
-            }
-            let section_json = serde_json::to_string(section)
-                .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-            write!(json, "{}", section_json)?;
-            self.json_first_section = false;
         }
 
         Ok(())
@@ -305,6 +326,7 @@ impl StreamingWriter {
 
         summary.word_count = self.word_count;
         summary.section_count = self.section_index;
+        summary.hidden = self.hidden;
         Ok(summary)
     }
 }

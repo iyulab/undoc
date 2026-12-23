@@ -13,6 +13,7 @@ const SPRM_C_F_BOLD: u16 = 0x0835;
 const SPRM_C_F_ITALIC: u16 = 0x0836;
 const SPRM_C_F_STRIKE: u16 = 0x0837;
 const SPRM_C_F_VANISH: u16 = 0x083C;
+const SPRM_C_ISTD: u16 = 0x4A30;
 const SPRM_C_KUL: u16 = 0x2A3E;
 const SPRM_C_ISS: u16 = 0x2A48;
 const SPRM_C_F_D_STRIKE: u16 = 0x2A53;
@@ -28,8 +29,13 @@ pub(super) struct CharProps {
     pub strike: bool,
     pub superscript: bool,
     pub subscript: bool,
-    /// Hidden text — not shown, not document content.
+    /// Hidden text -- not shown. What the run says of itself, until
+    /// [`CharProps::resolved`] takes its styles into account.
     pub hidden: bool,
+    /// The operand of the run's own `sprmCFVanish`, which may defer to the style.
+    vanish: Option<u8>,
+    /// The character style of the run.
+    pub istd: Option<u16>,
     /// Tracked deletion and insertion.
     pub deleted: bool,
     pub inserted: bool,
@@ -37,6 +43,38 @@ pub(super) struct CharProps {
     pub symbol: Option<(u16, u16)>,
     /// Where a picture character's picture is, in the `Data` stream.
     pub picture: Option<u32>,
+}
+
+impl CharProps {
+    /// Set whether the text is hidden from a `sprmCFVanish` operand.
+    pub fn set_vanish(&mut self, op: &[u8]) {
+        self.vanish = op.first().copied();
+        self.hidden = toggle(op);
+    }
+
+    /// The properties with whether the text is hidden decided over its styles, `by_style`: the
+    /// operand 0x80 leaves it as the style has it and 0x81 reverses that.
+    pub fn resolved(mut self, by_style: bool) -> Self {
+        self.hidden = match self.vanish {
+            None | Some(0x80) => by_style,
+            Some(0x81) => !by_style,
+            Some(op) => op == 1,
+        };
+        self.vanish = None;
+        self.istd = None;
+        self
+    }
+}
+
+/// Whether the character properties of a style make its text hidden, where they say.
+pub(super) fn hidden_by(grpprl: &[u8]) -> Option<bool> {
+    let mut hidden = None;
+    for_each_sprm(grpprl, |sprm, op| {
+        if sprm == SPRM_C_F_VANISH {
+            hidden = Some(toggle(op));
+        }
+    });
+    hidden
 }
 
 /// A toggle operand ([MS-DOC] 2.9.311 `ToggleOperand`): 0 off, 1 on, and 0x80 / 0x81 "as the
@@ -51,7 +89,8 @@ fn apply_chpx(props: &mut CharProps, grpprl: &[u8]) {
         SPRM_C_F_BOLD => props.bold = toggle(op),
         SPRM_C_F_ITALIC => props.italic = toggle(op),
         SPRM_C_F_STRIKE | SPRM_C_F_D_STRIKE => props.strike = toggle(op),
-        SPRM_C_F_VANISH => props.hidden = toggle(op),
+        SPRM_C_F_VANISH => props.set_vanish(op),
+        SPRM_C_ISTD => props.istd = Some(u16::from_le_bytes([op[0], op[1]])),
         SPRM_C_F_R_MARK_DEL => props.deleted = toggle(op),
         SPRM_C_F_R_MARK_INS => props.inserted = toggle(op),
         SPRM_C_KUL => props.underline = op[0] != 0,

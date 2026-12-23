@@ -18,6 +18,7 @@ type ResourceMap = HashMap<String, String>;
 
 /// Convert a Document to Markdown.
 pub fn to_markdown(doc: &Document, options: &RenderOptions) -> Result<String> {
+    let doc = &*doc.as_rendered(options.include_hidden);
     // If heading analysis is enabled, use the analyzer
     if let Some(ref config) = options.heading_config {
         return to_markdown_with_analyzer(doc, options, config);
@@ -34,19 +35,30 @@ pub fn to_markdown(doc: &Document, options: &RenderOptions) -> Result<String> {
 /// is not available on this path (requires all sections); heading levels come
 /// from `section.content` directly.
 ///
+/// `section_index` is the place of the section in the document, and `follows` says whether
+/// another section was written before it, which a separator keeps apart. The two differ where
+/// the first sections are hidden: a hidden sheet or slide gives an empty string, unless
+/// `options.include_hidden` is set.
+///
 /// `resource_map` maps resource IDs to filenames (e.g., `"rId1" → "image1.png"`).
 /// In the streaming path, supply the `image_map` from [`crate::ParseEvent::DocumentStart`].
 pub fn render_section_to_string(
     section: &crate::model::Section,
     section_index: usize,
+    follows: bool,
     doc_format: crate::detect::FormatType,
     options: &RenderOptions,
     resource_map: &HashMap<String, String>,
 ) -> String {
+    let section = section.as_rendered(options.include_hidden);
     let mut output = String::new();
+    if !section.visibility.is_visible() {
+        return output;
+    }
     render_section_impl(
-        section,
+        &section,
         section_index,
+        follows,
         doc_format,
         options,
         resource_map,
@@ -117,10 +129,12 @@ fn section_marker(
     }
 }
 
-/// Core per-section render, shared by the batch and streaming paths.
+/// Core per-section render, shared by the batch and streaming paths. `follows` says whether
+/// another section is written before this one.
 fn render_section_impl(
     section: &crate::model::Section,
     section_index: usize,
+    follows: bool,
     doc_format: FormatType,
     options: &RenderOptions,
     resource_map: &ResourceMap,
@@ -138,7 +152,7 @@ fn render_section_impl(
     }
 
     if let Some(ref name) = section.name {
-        if section_index > 0 {
+        if follows {
             output.push_str("\n---\n\n");
         }
         output.push_str(&format!("## {}\n\n", name));
@@ -233,6 +247,14 @@ fn render_section_impl(
     }
 }
 
+/// The sections to render, with their place in the document.
+fn shown_sections(doc: &Document) -> impl Iterator<Item = (usize, &crate::model::Section)> {
+    doc.sections
+        .iter()
+        .enumerate()
+        .filter(|(_, section)| section.visibility.is_visible())
+}
+
 /// Standard markdown conversion (without heading analyzer).
 fn to_markdown_standard(doc: &Document, options: &RenderOptions) -> Result<String> {
     let mut output = String::new();
@@ -242,8 +264,16 @@ fn to_markdown_standard(doc: &Document, options: &RenderOptions) -> Result<Strin
         output.push_str(&render_frontmatter(doc));
     }
 
-    for (i, section) in doc.sections.iter().enumerate() {
-        render_section_impl(section, i, doc.format, options, &resource_map, &mut output);
+    for (n, (i, section)) in shown_sections(doc).enumerate() {
+        render_section_impl(
+            section,
+            i,
+            n > 0,
+            doc.format,
+            options,
+            &resource_map,
+            &mut output,
+        );
     }
 
     Ok(finalize(output, options))
@@ -296,7 +326,7 @@ fn to_markdown_with_analyzer(
     }
 
     // Render each section with pre-computed heading decisions
-    for (section_idx, section) in doc.sections.iter().enumerate() {
+    for (n, (section_idx, section)) in shown_sections(doc).enumerate() {
         // Section boundary marker (PPTX/XLSX only, opt-in)
         let marker = section_marker(
             doc.format,
@@ -311,7 +341,7 @@ fn to_markdown_with_analyzer(
 
         // Add section name as heading if present
         if let Some(ref name) = section.name {
-            if section_idx > 0 {
+            if n > 0 {
                 output.push_str("\n---\n\n");
             }
             output.push_str(&format!("## {}\n\n", name));

@@ -178,6 +178,12 @@ pub struct RenderOptions {
     /// page-chrome and add noise to LLM training data.
     pub include_headers_footers: bool,
 
+    /// Render hidden content -- hidden text, and hidden sheets and slides -- like the rest.
+    /// Off by default: what a document does not show is left out, and
+    /// [`Document::hidden_content`](crate::model::Document::hidden_content) says how much that
+    /// was. JSON always has it, marked.
+    pub include_hidden: bool,
+
     /// Convert single-row, single-column tables whose entire content is
     /// emphasized into `> **...**` blockquotes (a callout fallback).
     /// Off by default — only enable if the corpus is known to use 1×1
@@ -240,6 +246,7 @@ impl Default for RenderOptions {
             strip_redundant_emphasis_in_headings: true,
             emit_page_breaks: false,
             include_headers_footers: false,
+            include_hidden: false,
             callout_blockquote: false,
             section_markers: SectionMarkerStyle::None,
         }
@@ -366,6 +373,12 @@ impl RenderOptions {
     /// Toggle whether DOCX section headers/footers appear in the output.
     pub fn with_include_headers_footers(mut self, enabled: bool) -> Self {
         self.include_headers_footers = enabled;
+        self
+    }
+
+    /// Toggle whether hidden text, sheets and slides appear in the output.
+    pub fn with_include_hidden(mut self, enabled: bool) -> Self {
+        self.include_hidden = enabled;
         self
     }
 

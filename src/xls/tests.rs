@@ -122,6 +122,8 @@ struct Book {
     split_sst_at: Option<usize>,
     encrypted: bool,
     biff_version: Option<u16>,
+    /// `hsState` of the sheets, in order; 0 past its end.
+    states: Vec<u8>,
 }
 
 fn build(book: Book) -> Vec<u8> {
@@ -144,9 +146,9 @@ fn build(book: Book) -> Vec<u8> {
         rec(&mut globals, 0x00E0, &xf);
     }
     let mut patch_at = Vec::new();
-    for sheet in &book.sheets {
+    for (i, sheet) in book.sheets.iter().enumerate() {
         let mut d = vec![0u8; 4];
-        d.push(0);
+        d.push(book.states.get(i).copied().unwrap_or(0));
         d.push(sheet.kind);
         let name: Vec<u16> = sheet.name.encode_utf16().collect();
         d.push(name.len() as u8);
@@ -765,4 +767,26 @@ fn the_same_workbook_gives_the_same_output_every_time() {
         })
         .unwrap()
     });
+}
+
+#[test]
+fn hidden_sheets_are_marked() {
+    use crate::model::Visibility;
+    let doc = parse(Book {
+        sheets: vec![sheet("Shown"), sheet("Hidden"), sheet("Very")],
+        // The bits above the state are unused, and not part of it.
+        states: vec![0xFC, 1, 2],
+        strings: vec!["cell"],
+        ..Default::default()
+    })
+    .unwrap();
+    let states: Vec<Visibility> = doc.sections.iter().map(|s| s.visibility).collect();
+    assert_eq!(
+        states,
+        [
+            Visibility::Visible,
+            Visibility::Hidden,
+            Visibility::VeryHidden
+        ]
+    );
 }

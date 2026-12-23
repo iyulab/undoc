@@ -34,6 +34,13 @@ impl OfficeDocument {
         undoc::render::to_json(&self.inner, JsonFormat::Compact).map_err(undoc_error)
     }
 
+    /// How much of the document is hidden, as JSON: `{"sections","characters","images"}`.
+    /// Markdown and text leave it out; JSON has it, marked.
+    #[wasm_bindgen(js_name = hiddenContent)]
+    pub fn hidden_content(&self) -> Result<String, JsValue> {
+        serde_json::to_string(&self.inner.hidden_content()).map_err(json_error)
+    }
+
     pub fn format(&self) -> String {
         self.inner.format.extension().to_string()
     }

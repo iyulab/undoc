@@ -24,9 +24,9 @@ pub struct DocxParser {
     numbering: NumberingMap,
     relationships: crate::container::Relationships,
     /// Footnote id → plain text content
-    footnotes: HashMap<String, String>,
+    footnotes: HashMap<String, Paragraph>,
     /// Endnote id → plain text content
-    endnotes: HashMap<String, String>,
+    endnotes: HashMap<String, Paragraph>,
 }
 
 impl DocxParser {
@@ -66,13 +66,13 @@ impl DocxParser {
 
         // Parse footnotes — absent is OK, malformed bytes must surface.
         let footnotes = match container.read_xml_optional("word/footnotes.xml")? {
-            Some(xml) => parse_notes_xml(&xml, "w:footnote"),
+            Some(xml) => parse_notes_xml(&xml, "w:footnote", &styles),
             None => HashMap::new(),
         };
 
         // Parse endnotes — absent is OK, malformed bytes must surface.
         let endnotes = match container.read_xml_optional("word/endnotes.xml")? {
-            Some(xml) => parse_notes_xml(&xml, "w:endnote"),
+            Some(xml) => parse_notes_xml(&xml, "w:endnote", &styles),
             None => HashMap::new(),
         };
 
@@ -112,10 +112,10 @@ impl DocxParser {
                     .cmp(&b.parse::<u64>().unwrap_or(u64::MAX))
             });
             for id in ids {
-                if let Some(text) = self.footnotes.get(id) {
+                if let Some(note) = self.footnotes.get(id) {
                     main_section.add_block(Block::Note {
                         label: id.clone(),
-                        content: vec![Paragraph::with_text(text.clone())],
+                        content: vec![note.clone()],
                     });
                 }
             }
@@ -130,10 +130,10 @@ impl DocxParser {
                     .cmp(&b.parse::<u64>().unwrap_or(u64::MAX))
             });
             for id in ids {
-                if let Some(text) = self.endnotes.get(id) {
+                if let Some(note) = self.endnotes.get(id) {
                     main_section.add_block(Block::Note {
                         label: format!("e{id}"),
-                        content: vec![Paragraph::with_text(text.clone())],
+                        content: vec![note.clone()],
                     });
                 }
             }
@@ -572,7 +572,7 @@ impl DocxParser {
                             if let Ok(para) = self.parse_paragraph(&paragraph_xml) {
                                 // Skip blank lines (e.g. spacer paragraphs), but keep
                                 // internal whitespace intact — consistent with the body parser.
-                                if !para.plain_text().trim().is_empty() {
+                                if !para.text_with_hidden().trim().is_empty() {
                                     paragraphs.push(para);
                                 }
                             }
@@ -632,7 +632,14 @@ impl DocxParser {
         let mut txbx_content_depth: u32 = 0; // Track w:txbxContent nesting (suppress text capture)
         let mut mc_fallback_depth: u32 = 0; // Track mc:Fallback nesting (skip entirely)
                                             // What each run starts from: the paragraph style's run properties, once `w:pStyle` is read.
-        let mut run_base = TextStyle::default();
+        let mut run_base = TextStyle {
+            hidden: hidden_by_style(&self.styles, None),
+            ..TextStyle::default()
+        };
+        // Whether the paragraph mark is hidden, where its own properties say.
+        let mut mark_hidden: Option<bool> = None;
+        // Inside the formatting a tracked change replaced (`w:pPrChange`, `w:rPrChange`).
+        let mut replaced_depth: u32 = 0;
         let mut current_style = TextStyle::default();
         let mut current_hyperlink: Option<String> = None;
         let mut current_image_alt: Option<String> = None;
@@ -657,6 +664,8 @@ impl DocxParser {
                     }
                     _ if mc_fallback_depth > 0 => {} // Skip everything inside mc:Fallback
                     _ if txbx_content_depth > 0 => {} // Skip everything inside w:txbxContent
+                    "w:pPrChange" | "w:rPrChange" => replaced_depth += 1,
+                    _ if replaced_depth > 0 => {}
                     "m:oMathPara" => math_para = Some(false),
                     "m:oMath" if !math.is_open() => {
                         // Equations of one display block stand on lines of their own.
@@ -700,7 +709,9 @@ impl DocxParser {
                         }
                     }
                     "a:blip" if in_drawing => {
-                        para.images.extend(blip_image(e, &current_image_alt));
+                        let hidden = current_style.hidden;
+                        para.images
+                            .extend(blip_image(e, &current_image_alt, hidden));
                     }
                     "w:ins" | "w:moveTo" => revisions.push(RevisionType::Inserted),
                     "w:del" | "w:moveFrom" => revisions.push(RevisionType::Deleted),
@@ -717,6 +728,7 @@ impl DocxParser {
                 Ok(quick_xml::events::Event::Empty(ref e)) if math.is_open() => math.empty(e),
                 Ok(quick_xml::events::Event::Empty(ref e)) => match e.name().as_ref() {
                     _ if mc_fallback_depth > 0 || txbx_content_depth > 0 => {} // Skip
+                    _ if replaced_depth > 0 => {}
                     // A complex field: `begin`, its instruction, `separate`, its result, `end`.
                     "w:fldChar" => {
                         match get_attr(e, "w:fldCharType").as_deref() {
@@ -790,6 +802,14 @@ impl DocxParser {
                         let val = get_bool_attr(e, "w:val");
                         current_style.strikethrough = val.unwrap_or(true);
                     }
+                    "w:vanish" if in_rpr => {
+                        let hidden = get_bool_attr(e, "w:val").unwrap_or(true);
+                        if in_ppr {
+                            mark_hidden = Some(hidden);
+                        } else {
+                            current_style.hidden = hidden;
+                        }
+                    }
                     "w:vertAlign" if in_rpr => {
                         for attr in e.attributes().flatten() {
                             if attr.key.as_ref() == "w:val" {
@@ -843,13 +863,16 @@ impl DocxParser {
                     }
                     // Image handling: a:blip contains the image reference
                     "a:blip" if in_drawing => {
-                        para.images.extend(blip_image(e, &current_image_alt));
+                        let hidden = current_style.hidden;
+                        para.images
+                            .extend(blip_image(e, &current_image_alt, hidden));
                     }
                     // VML image handling: v:imagedata references the image part
                     // A VML shape filled with a picture names the image in `v:fill`; a fill
                     // without `r:id` is a colour or gradient and shows no image.
                     "v:imagedata" | "v:fill" if in_pict => {
-                        if let Some(image) = vml_inline_image(e) {
+                        if let Some(mut image) = vml_inline_image(e) {
+                            image.hidden = current_style.hidden;
                             para.images.push(image);
                         }
                     }
@@ -869,7 +892,7 @@ impl DocxParser {
 
                         if is_page_break {
                             // Page break - mark run with page_break flag
-                            if let Some(last_run) = para.runs.last_mut() {
+                            if let Some(last_run) = run_to_break(&mut para, &current_style) {
                                 last_run.page_break = true;
                             } else {
                                 para.runs.push(TextRun {
@@ -884,7 +907,7 @@ impl DocxParser {
                             }
                         } else {
                             // Line break (text wrapping or column break treated as line break)
-                            if let Some(last_run) = para.runs.last_mut() {
+                            if let Some(last_run) = run_to_break(&mut para, &current_style) {
                                 last_run.line_break = true;
                             } else {
                                 para.runs.push(TextRun {
@@ -929,7 +952,7 @@ impl DocxParser {
                     }
                     // Carriage return handling - convert <w:cr/> to newline
                     "w:cr" if in_run => {
-                        if let Some(last_run) = para.runs.last_mut() {
+                        if let Some(last_run) = run_to_break(&mut para, &current_style) {
                             last_run.line_break = true;
                         } else {
                             let revision = current_revision(&revisions);
@@ -990,7 +1013,7 @@ impl DocxParser {
                                 let id = attr.value.to_string();
                                 // Only insert marker if this footnote has content
                                 if self.footnotes.contains_key(&id) {
-                                    para.runs.push(TextRun::note_reference(id));
+                                    para.runs.push(note_reference(id, &current_style));
                                 }
                             }
                         }
@@ -1002,7 +1025,8 @@ impl DocxParser {
                                 let id = attr.value.to_string();
                                 // Only insert marker if this endnote has content
                                 if self.endnotes.contains_key(&id) {
-                                    para.runs.push(TextRun::note_reference(format!("e{id}")));
+                                    para.runs
+                                        .push(note_reference(format!("e{id}"), &current_style));
                                 }
                             }
                         }
@@ -1082,6 +1106,10 @@ impl DocxParser {
                         txbx_content_depth -= 1;
                     }
                     _ if mc_fallback_depth > 0 || txbx_content_depth > 0 => {} // Skip
+                    "w:pPrChange" | "w:rPrChange" => {
+                        replaced_depth = replaced_depth.saturating_sub(1);
+                    }
+                    _ if replaced_depth > 0 => {}
                     _ if math.is_open() => {
                         if let Some(text) = math.end().filter(|text| !text.is_empty()) {
                             para.runs.push(TextRun {
@@ -1135,13 +1163,13 @@ impl DocxParser {
         }
 
         // Parse numbering (list info)
-        // A paragraph taken out whole, mark and all, is no item: it neither has a number nor
-        // uses one up.
-        let removed = mark_removed
+        // A paragraph taken out or hidden whole, mark and all, is no item: it neither has a
+        // number nor uses one up.
+        let removed = (mark_removed || mark_hidden.unwrap_or(run_base.hidden))
             && para
                 .runs
                 .iter()
-                .all(|run| run.revision == RevisionType::Deleted);
+                .all(|run| run.revision == RevisionType::Deleted || run.style.hidden);
         if !removed {
             let style_id = para.style_id.clone();
             para.list_info = self.parse_list_info(xml, style_id.as_deref());
@@ -1167,6 +1195,9 @@ impl DocxParser {
         let mut in_txbx_para = false;
         let mut txbx_para_xml = String::new();
         let mut txbx_para_depth: u32 = 0; // Track nested elements inside the text box <w:p>
+                                          // Whether the run the text box is anchored in is hidden, and the box with it.
+        let mut run_hidden = HiddenRun::new(&self.styles);
+        let mut anchor_hidden = false;
 
         loop {
             match reader.read_event_into(&mut buf) {
@@ -1177,7 +1208,13 @@ impl DocxParser {
                             mc_fallback_depth += 1;
                         }
                         "w:txbxContent" if mc_fallback_depth == 0 => {
+                            if txbx_content_depth == 0 {
+                                anchor_hidden = run_hidden.is_hidden();
+                            }
                             txbx_content_depth += 1;
+                        }
+                        _ if txbx_content_depth == 0 && mc_fallback_depth == 0 => {
+                            run_hidden.start(name.as_ref());
                         }
                         "w:p" if txbx_content_depth > 0 && !in_txbx_para => {
                             in_txbx_para = true;
@@ -1208,6 +1245,11 @@ impl DocxParser {
                         }
                         _ => {}
                     }
+                }
+                Ok(quick_xml::events::Event::Empty(ref e))
+                    if txbx_content_depth == 0 && mc_fallback_depth == 0 =>
+                {
+                    run_hidden.property(&self.styles, e);
                 }
                 Ok(quick_xml::events::Event::Empty(ref e)) if in_txbx_para => {
                     let name = e.name();
@@ -1241,10 +1283,17 @@ impl DocxParser {
                         "w:txbxContent" if txbx_content_depth > 0 => {
                             txbx_content_depth -= 1;
                         }
+                        _ if txbx_content_depth == 0 && mc_fallback_depth == 0 => {
+                            run_hidden.end(name.as_ref());
+                        }
                         "w:p" if in_txbx_para && txbx_para_depth == 0 => {
                             txbx_para_xml.push_str("</w:p>");
-                            if let Ok(para) = self.parse_paragraph(&txbx_para_xml) {
-                                if !para.plain_text().is_empty() {
+                            if let Ok(mut para) = self.parse_paragraph(&txbx_para_xml) {
+                                if anchor_hidden {
+                                    para.runs.iter_mut().for_each(|run| run.style.hidden = true);
+                                    para.images.iter_mut().for_each(|image| image.hidden = true);
+                                }
+                                if !para.text_with_hidden().is_empty() {
                                     paragraphs.push(para);
                                 }
                             }
@@ -1500,9 +1549,9 @@ impl DocxParser {
                                 // Only add non-empty paragraphs, and skip one repeating the
                                 // previous: Word may store a paragraph twice in a cell but
                                 // displays it once.
-                                let is_duplicate = cell_paragraphs
-                                    .last()
-                                    .is_some_and(|last| last.plain_text() == para.plain_text());
+                                let is_duplicate = cell_paragraphs.last().is_some_and(|last| {
+                                    last.text_with_hidden() == para.text_with_hidden()
+                                });
                                 if !para.is_empty() && !is_duplicate {
                                     cell_paragraphs.push(para);
                                 }
@@ -1932,6 +1981,109 @@ fn apply_run_props(props: &crate::docx::styles::RunProps, style: &mut TextStyle)
     if props.highlight.is_some() {
         style.highlight = props.highlight.clone();
     }
+    if let Some(hidden) = props.hidden {
+        style.hidden = hidden;
+    }
+}
+
+/// Whether the text of a paragraph in the style `id` -- the document's default one where it
+/// names none -- is hidden text.
+fn hidden_by_style(styles: &StyleMap, id: Option<&str>) -> bool {
+    id.or(styles.default_paragraph.as_deref())
+        .and_then(|id| styles.get_resolved(id))
+        .and_then(|style| style.run_props.hidden)
+        .unwrap_or(false)
+}
+
+/// The run a break ends: the one before it, unless only one of the two is hidden.
+fn run_to_break<'a>(para: &'a mut Paragraph, style: &TextStyle) -> Option<&'a mut TextRun> {
+    para.runs
+        .last_mut()
+        .filter(|last| last.style.hidden == style.hidden)
+}
+
+/// A reference to the note `label`, hidden when it stands in hidden text.
+fn note_reference(label: String, style: &TextStyle) -> TextRun {
+    let mut run = TextRun::note_reference(label);
+    run.style.hidden = style.hidden;
+    run
+}
+
+/// Follows a paragraph's elements to say whether the run being read is hidden, for the readers
+/// that do not build the run's whole style.
+struct HiddenRun {
+    by_default: bool,
+    paragraph: bool,
+    run: bool,
+    in_ppr: bool,
+    in_rpr: bool,
+    /// Inside the formatting a tracked change replaced.
+    replaced_depth: u32,
+}
+
+impl HiddenRun {
+    fn new(styles: &StyleMap) -> Self {
+        let by_default = hidden_by_style(styles, None);
+        Self {
+            by_default,
+            paragraph: by_default,
+            run: by_default,
+            in_ppr: false,
+            in_rpr: false,
+            replaced_depth: 0,
+        }
+    }
+
+    fn is_hidden(&self) -> bool {
+        self.run
+    }
+
+    fn start(&mut self, name: &str) {
+        match name {
+            "w:pPrChange" | "w:rPrChange" => self.replaced_depth += 1,
+            _ if self.replaced_depth > 0 => {}
+            "w:p" => self.paragraph = self.by_default,
+            "w:r" => self.run = self.paragraph,
+            "w:pPr" => self.in_ppr = true,
+            "w:rPr" => self.in_rpr = true,
+            _ => {}
+        }
+    }
+
+    fn property(&mut self, styles: &StyleMap, e: &quick_xml::events::BytesStart) {
+        if self.replaced_depth > 0 {
+            return;
+        }
+        match e.name().as_ref() {
+            "w:pStyle" if self.in_ppr => {
+                self.paragraph = hidden_by_style(styles, get_attr(e, "w:val").as_deref());
+            }
+            "w:rStyle" if self.in_rpr && !self.in_ppr => {
+                if let Some(hidden) = get_attr(e, "w:val")
+                    .and_then(|id| styles.get_resolved(&id))
+                    .and_then(|style| style.run_props.hidden)
+                {
+                    self.run = hidden;
+                }
+            }
+            "w:vanish" if self.in_rpr && !self.in_ppr => {
+                self.run = get_bool_attr(e, "w:val").unwrap_or(true);
+            }
+            _ => {}
+        }
+    }
+
+    fn end(&mut self, name: &str) {
+        match name {
+            "w:pPrChange" | "w:rPrChange" => {
+                self.replaced_depth = self.replaced_depth.saturating_sub(1);
+            }
+            _ if self.replaced_depth > 0 => {}
+            "w:pPr" => self.in_ppr = false,
+            "w:rPr" => self.in_rpr = false,
+            _ => {}
+        }
+    }
 }
 
 /// The revision text under the open tracked changes is part of. Inserted text that was then
@@ -1950,18 +2102,57 @@ fn symbol_character(e: &quick_xml::events::BytesStart) -> Option<char> {
     symbol_font::resolve(get_attr(e, "w:font").as_deref(), code)
 }
 
-/// Parse footnotes.xml or endnotes.xml into a map of id → plain text.
+/// A note's text as it is read: runs, a new one where hidden text begins or ends.
+#[derive(Default)]
+struct NoteText(Paragraph);
+
+impl NoteText {
+    fn push(&mut self, text: &str, hidden: bool) {
+        match self.0.runs.last_mut() {
+            Some(run) if run.style.hidden == hidden => run.text.push_str(text),
+            _ => {
+                let mut run = TextRun::plain(text);
+                run.style.hidden = hidden;
+                self.0.runs.push(run);
+            }
+        }
+    }
+
+    /// The text without the whitespace at its ends.
+    fn trimmed(mut self) -> Paragraph {
+        let runs = &mut self.0.runs;
+        while let Some(last) = runs.last_mut() {
+            last.text.truncate(last.text.trim_end().len());
+            if !last.text.is_empty() {
+                break;
+            }
+            runs.pop();
+        }
+        while let Some(first) = runs.first_mut() {
+            first.text = first.text.trim_start().to_string();
+            if !first.text.is_empty() {
+                break;
+            }
+            runs.remove(0);
+        }
+        self.0
+    }
+}
+
+/// Parse footnotes.xml or endnotes.xml into a map of id → the note's text, one paragraph whose
+/// runs differ only in whether they are hidden.
 ///
 /// `note_tag` should be `"w:footnote"` or `"w:endnote"`.
 /// Entries with `w:type="separator"` or `w:type="continuationSeparator"` are skipped.
-fn parse_notes_xml(xml: &str, note_tag: &str) -> HashMap<String, String> {
+fn parse_notes_xml(xml: &str, note_tag: &str, styles: &StyleMap) -> HashMap<String, Paragraph> {
     let mut notes = HashMap::new();
     let mut reader = crate::decode::reader_for(xml);
     reader.config_mut().trim_text(false);
 
     let mut buf = Vec::new();
     let mut current_id: Option<String> = None;
-    let mut current_text = String::new();
+    let mut current = NoteText::default();
+    let mut run_hidden = HiddenRun::new(styles);
     let mut in_note = false;
     let mut in_text = false;
     let mut removed: u32 = 0; // Inside text moved away or deleted
@@ -1995,9 +2186,10 @@ fn parse_notes_xml(xml: &str, note_tag: &str) -> HashMap<String, String> {
                     if let Some(id_val) = id {
                         in_note = true;
                         current_id = Some(id_val);
-                        current_text.clear();
+                        current = NoteText::default();
                     }
                 } else if in_note {
+                    run_hidden.start(e.name().as_ref());
                     match e.name().as_ref() {
                         _ if math.is_open() => math.start(e),
                         "m:oMath" => math.start(e),
@@ -2011,7 +2203,12 @@ fn parse_notes_xml(xml: &str, note_tag: &str) -> HashMap<String, String> {
             Ok(quick_xml::events::Event::Empty(ref e))
                 if in_note && removed == 0 && e.name().as_ref() == "w:sym" =>
             {
-                current_text.extend(symbol_character(e));
+                if let Some(symbol) = symbol_character(e) {
+                    current.push(symbol.encode_utf8(&mut [0; 4]), run_hidden.is_hidden());
+                }
+            }
+            Ok(quick_xml::events::Event::Empty(ref e)) if in_note => {
+                run_hidden.property(styles, e);
             }
             Ok(quick_xml::events::Event::Text(ref e)) if math.is_open() => {
                 math.text(&crate::decode::decode_text_lossy(e));
@@ -2020,27 +2217,31 @@ fn parse_notes_xml(xml: &str, note_tag: &str) -> HashMap<String, String> {
                 math.text(&crate::decode::resolve_general_ref(e));
             }
             Ok(quick_xml::events::Event::Text(ref e)) if in_note && in_text => {
-                current_text.push_str(&crate::decode::decode_text_lossy(e));
+                current.push(&crate::decode::decode_text_lossy(e), run_hidden.is_hidden());
             }
             Ok(quick_xml::events::Event::GeneralRef(ref e)) if in_note && in_text => {
-                current_text.push_str(&crate::decode::resolve_general_ref(e));
+                current.push(
+                    &crate::decode::resolve_general_ref(e),
+                    run_hidden.is_hidden(),
+                );
             }
             Ok(quick_xml::events::Event::End(ref e)) => {
                 if e.name().as_ref() == note_tag {
                     if in_note {
                         if let Some(id) = current_id.take() {
-                            let trimmed = current_text.trim().to_string();
-                            if !trimmed.is_empty() {
-                                notes.insert(id, trimmed);
+                            let note = std::mem::take(&mut current).trimmed();
+                            if !note.runs.is_empty() {
+                                notes.insert(id, note);
                             }
                         }
                         in_note = false;
                     }
                 } else if math.is_open() {
                     if let Some(text) = math.end().filter(|_| removed == 0) {
-                        current_text.push_str(&text);
+                        current.push(&text, run_hidden.is_hidden());
                     }
                 } else {
+                    run_hidden.end(e.name().as_ref());
                     match e.name().as_ref() {
                         "w:t" => in_text = false,
                         "w:del" | "w:moveFrom" => removed = removed.saturating_sub(1),
@@ -2080,6 +2281,7 @@ fn vml_inline_image(e: &quick_xml::events::BytesStart) -> Option<crate::model::I
         alt_text: title,
         width: None,
         height: None,
+        hidden: false,
     })
 }
 
@@ -2158,7 +2360,11 @@ fn drawing_description(e: &quick_xml::events::BytesStart<'_>) -> Option<String> 
 }
 
 /// The image an `a:blip` shows: its `r:embed` relationship.
-fn blip_image(e: &quick_xml::events::BytesStart<'_>, alt: &Option<String>) -> Option<InlineImage> {
+fn blip_image(
+    e: &quick_xml::events::BytesStart<'_>,
+    alt: &Option<String>,
+    hidden: bool,
+) -> Option<InlineImage> {
     let rel_id = e
         .attributes()
         .flatten()
@@ -2170,6 +2376,7 @@ fn blip_image(e: &quick_xml::events::BytesStart<'_>, alt: &Option<String>) -> Op
         alt_text: alt.clone(),
         width: None,
         height: None,
+        hidden,
     })
 }
 
@@ -2192,7 +2399,7 @@ fn deduplicate_paragraph_block(paragraphs: Vec<Paragraph>) -> Vec<Paragraph> {
         let is_duplicate = first_half
             .iter()
             .zip(second_half.iter())
-            .all(|(a, b)| a.plain_text() == b.plain_text());
+            .all(|(a, b)| a.text_with_hidden() == b.text_with_hidden());
 
         if is_duplicate {
             return paragraphs.into_iter().take(half).collect();
@@ -2554,7 +2761,7 @@ mod tests {
             </w:footnote>
         </w:footnotes>"#;
 
-        let notes = parse_notes_xml(xml, "w:footnote");
+        let notes = parse_notes_xml(xml, "w:footnote", &StyleMap::default());
 
         // Separator and continuationSeparator should be skipped
         assert!(!notes.contains_key("0"), "separator should be skipped");
@@ -2564,8 +2771,11 @@ mod tests {
         );
 
         // Content footnotes should be parsed
-        assert_eq!(notes.get("2").unwrap(), "This is footnote two.");
-        assert_eq!(notes.get("3").unwrap(), "Another footnote.");
+        assert_eq!(
+            notes.get("2").unwrap().plain_text(),
+            "This is footnote two."
+        );
+        assert_eq!(notes.get("3").unwrap().plain_text(), "Another footnote.");
         assert_eq!(notes.len(), 2);
     }
 
@@ -2581,10 +2791,13 @@ mod tests {
             </w:endnote>
         </w:endnotes>"#;
 
-        let notes = parse_notes_xml(xml, "w:endnote");
+        let notes = parse_notes_xml(xml, "w:endnote", &StyleMap::default());
 
         assert!(!notes.contains_key("0"), "separator should be skipped");
-        assert_eq!(notes.get("1").unwrap(), "Endnote content here.");
+        assert_eq!(
+            notes.get("1").unwrap().plain_text(),
+            "Endnote content here."
+        );
         assert_eq!(notes.len(), 1);
     }
 
@@ -2602,8 +2815,8 @@ mod tests {
             </w:footnote>
         </w:footnotes>"#;
 
-        let notes = parse_notes_xml(xml, "w:footnote");
-        assert_eq!(notes.get("1").unwrap(), "First second third.");
+        let notes = parse_notes_xml(xml, "w:footnote", &StyleMap::default());
+        assert_eq!(notes.get("1").unwrap().plain_text(), "First second third.");
     }
 
     #[test]
@@ -2615,8 +2828,11 @@ mod tests {
             </w:footnote>
         </w:footnotes>"#;
 
-        let notes = parse_notes_xml(xml, "w:footnote");
-        assert_eq!(notes.get("2").unwrap(), "Footnote &bogus; text");
+        let notes = parse_notes_xml(xml, "w:footnote", &StyleMap::default());
+        assert_eq!(
+            notes.get("2").unwrap().plain_text(),
+            "Footnote &bogus; text"
+        );
     }
 
     #[test]
@@ -2630,7 +2846,7 @@ mod tests {
 
         let container = empty_container();
         let mut footnotes = HashMap::new();
-        footnotes.insert("2".to_string(), "Footnote content".to_string());
+        footnotes.insert("2".to_string(), Paragraph::with_text("Footnote content"));
 
         let mut parser = DocxParser {
             container,
@@ -2666,7 +2882,7 @@ mod tests {
 
         let container = empty_container();
         let mut endnotes = HashMap::new();
-        endnotes.insert("1".to_string(), "Endnote content".to_string());
+        endnotes.insert("1".to_string(), Paragraph::with_text("Endnote content"));
 
         let mut parser = DocxParser {
             container,
@@ -2728,12 +2944,12 @@ mod tests {
             </w:footnote>
         </w:footnotes>"#;
 
-        let notes = parse_notes_xml(xml, "w:footnote");
+        let notes = parse_notes_xml(xml, "w:footnote", &StyleMap::default());
         assert!(
             !notes.contains_key("1"),
             "Whitespace-only note should be skipped"
         );
-        assert_eq!(notes.get("2").unwrap(), "Real content.");
+        assert_eq!(notes.get("2").unwrap().plain_text(), "Real content.");
     }
 
     #[test]

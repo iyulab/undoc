@@ -149,34 +149,47 @@ fn le32(v: &mut Vec<u8>, x: u32) {
 
 /// The style sheet: istd 0 "Normal" (sti 0), istd 1 "heading 1" (sti 1), istd 2 "Article", a
 /// user style (sti 0xFFE) at outline level 2 and in the list at its first level, istd 3
-/// "Clause", based on it, at the list's second level.
+/// "Clause", based on it, at the list's second level, istd 4 "Secret", whose text is hidden,
+/// istd 5 "Secret too", based on it, and istd 6 "Veiled", a character style of hidden text.
 fn stsh() -> Vec<u8> {
     let mut out = Vec::new();
     le16(&mut out, 18); // cbStshi
     let mut stshi = vec![0u8; 18];
-    stshi[0..2].copy_from_slice(&4u16.to_le_bytes()); // cstd
+    stshi[0..2].copy_from_slice(&7u16.to_le_bytes()); // cstd
     stshi[2..4].copy_from_slice(&10u16.to_le_bytes()); // cbSTDBaseInFile
     out.extend_from_slice(&stshi);
     // sprmPOutLvl, sprmPIlfo; sprmPIlvl.
     let article: &[u8] = &[0x40, 0x26, 1, 0x0B, 0x46, 1, 0];
     let clause: &[u8] = &[0x0A, 0x26, 1];
-    for (sti, base, name, grpprl) in [
-        (0u16, 0xFFF, "Normal", &[][..]),
-        (1u16, 0, "heading 1", &[]),
-        (0xFFE, 0, "Article", article),
-        (0xFFE, 2, "Clause", clause),
+    // sprmCFVanish.
+    let vanish: &[u8] = &[0x3C, 0x08, 1];
+    for (sti, base, name, grpprl, chpx) in [
+        (0u16, 0xFFF, "Normal", &[][..], &[][..]),
+        (1u16, 0, "heading 1", &[], &[]),
+        (0xFFE, 0, "Article", article, &[]),
+        (0xFFE, 2, "Clause", clause, &[]),
+        (0xFFE, 0, "Secret", &[], vanish),
+        (0xFFE, 4, "Secret too", &[], &[]),
+        (0xFFE, 0xFFF, "Veiled", &[], vanish),
     ] {
+        let of_characters = name == "Veiled";
         let mut std = vec![0u8; 10];
         std[0..2].copy_from_slice(&sti.to_le_bytes());
-        std[2..4].copy_from_slice(&((base << 4) | 1u16).to_le_bytes());
+        std[2..4]
+            .copy_from_slice(&((base << 4) | if of_characters { 2u16 } else { 1 }).to_le_bytes());
         le16(&mut std, name.encode_utf16().count() as u16);
         for unit in name.encode_utf16() {
             le16(&mut std, unit);
         }
         le16(&mut std, 0);
-        le16(&mut std, 2 + grpprl.len() as u16);
-        le16(&mut std, 0);
-        std.extend_from_slice(grpprl);
+        if !of_characters {
+            le16(&mut std, 2 + grpprl.len() as u16);
+            le16(&mut std, 0);
+            std.extend_from_slice(grpprl);
+            std.resize(std.len().next_multiple_of(2), 0);
+        }
+        le16(&mut std, chpx.len() as u16);
+        std.extend_from_slice(chpx);
         std.resize(std.len().next_multiple_of(2), 0);
         le16(&mut out, std.len() as u16);
         out.extend_from_slice(&std);
@@ -963,6 +976,67 @@ fn hidden_text_is_not_content() {
     )
     .unwrap();
     assert_eq!(paragraphs(&doc), ["shown shown"]);
+    // It is there, marked, and counted.
+    assert_eq!(doc.hidden_content().characters, "secret ".len());
+    let options = crate::render::RenderOptions::default().with_include_hidden(true);
+    assert_eq!(
+        crate::render::to_markdown(&doc, &options).unwrap(),
+        "shown secret shown"
+    );
+}
+
+#[test]
+fn a_style_hides_text_and_a_run_defers_to_it_or_reverses_it() {
+    let styled = |text, istd| Para { istd, ..p(text) };
+    let vanish = |operand| vec![0x3C, 0x08, operand];
+    let doc = parse(
+        &[
+            styled("one", 4),
+            styled("two back", 5),
+            styled("three", 4),
+            styled("reversed", 4),
+            p("four veiled"),
+            p("five"),
+        ],
+        Options {
+            formats: vec![
+                ("back", vanish(0)),
+                ("three", vanish(0x80)),
+                ("reversed", vanish(0x81)),
+                ("veiled", vec![0x30, 0x4A, 6, 0]),
+                ("five", vanish(0x80)),
+            ],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let shown = crate::render::to_text(&doc, &Default::default()).unwrap();
+    assert_eq!(
+        shown.split_whitespace().collect::<Vec<_>>(),
+        ["back", "reversed", "four", "five"]
+    );
+    assert_eq!(
+        doc.hidden_content().characters,
+        ["one", "two ", "three", "veiled"].concat().len()
+    );
+}
+
+#[test]
+fn a_hidden_note_reference_hides_its_note_and_a_hidden_break_is_no_break() {
+    let doc = parse(
+        &[p("Claim\u{02}. One\u{0B}line.")],
+        Options {
+            footnotes: vec!["A source."],
+            formats: vec![
+                ("\u{02}", vec![0x3C, 0x08, 0x01]),
+                ("\u{0B}", vec![0x3C, 0x08, 0x01]),
+            ],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let shown = crate::render::to_markdown(&doc, &Default::default()).unwrap();
+    assert_eq!(shown, "Claim. Oneline.");
 }
 
 #[test]

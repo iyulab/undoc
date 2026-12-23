@@ -7,6 +7,7 @@ use crate::detect::FormatType;
 use crate::error::{Error, Result};
 use crate::model::{
     Block, Cell, Document, HeadingLevel, Paragraph, Resource, Row, Section, Table, TextRun,
+    Visibility,
 };
 use crate::officeart::{self, ShapePicture};
 
@@ -15,6 +16,10 @@ const RT_DOCUMENT: u16 = 0x03E8;
 const RT_SLIDE: u16 = 0x03EE;
 const RT_SLIDE_ATOM: u16 = 0x03EF;
 const RT_NOTES: u16 = 0x03F0;
+/// `SlideShowSlideInfoAtom`: how the slide show treats the slide.
+const RT_SLIDE_SHOW_SLIDE_INFO_ATOM: u16 = 0x03F9;
+/// `fHidden` of the flags at offset 10 of that atom ([MS-PPT] `SlideShowSlideInfoAtom`).
+const SLIDE_HIDDEN: u8 = 0x04;
 const RT_SLIDE_PERSIST_ATOM: u16 = 0x03F3;
 const RT_SLIDE_LIST_WITH_TEXT: u16 = 0x0FF0;
 const RT_USER_EDIT_ATOM: u16 = 0x0FF5;
@@ -295,6 +300,9 @@ impl PptParser {
                 doc.add_section(section);
                 continue;
             };
+            if is_hidden(&stream, slide) {
+                section.visibility = Visibility::Hidden;
+            }
             for item in slide_items(&stream, slide, outline, &urls) {
                 match item {
                     Item::Text(text) => add_text(&mut section, &text, &urls),
@@ -349,6 +357,15 @@ impl PptParser {
         }
         Ok(doc)
     }
+}
+
+/// Whether the slide show passes over the slide.
+fn is_hidden(stream: &[u8], slide: Header) -> bool {
+    children(stream, slide.start, slide.end)
+        .into_iter()
+        .find(|h| h.kind == RT_SLIDE_SHOW_SLIDE_INFO_ATOM)
+        .and_then(|atom| stream[atom.start..atom.end].get(10))
+        .is_some_and(|flags| flags & SLIDE_HIDDEN != 0)
 }
 
 /// Hyperlink targets by id, from the document's external object list.

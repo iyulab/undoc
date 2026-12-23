@@ -31,6 +31,7 @@ A high-performance Rust library for extracting content from Microsoft Office doc
 - **Asset extraction**: Images, charts, and embedded media with resolved paths (XLSX drawings included)
 - **Rich content**: Footnotes/endnotes, headers/footers, text boxes, cell comments, hyperlinks
 - **Section markers**: `<!-- slide N: Name -->` / `<!-- sheet N: Name -->` boundary markers for PPTX/XLSX
+- **What a document hides stays out, and is counted**: [hidden text, sheets and slides](#what-a-document-hides)
 - **Text cleanup**: Multiple presets for LLM training data preparation
 - **Self-update**: Built-in update mechanism via GitHub releases
 - **Slide rendering** (feature `raster`): a PPTX slide painted to PNG — shapes from the
@@ -51,6 +52,7 @@ A high-performance Rust library for extracting content from Microsoft Office doc
 - [Rust Library Usage](#rust-library-usage)
 - [C# / .NET Integration](#c--net-integration)
 - [Output Formats](#output-formats)
+- [What a Document Hides](#what-a-document-hides)
 - [Feature Flags](#feature-flags)
 - [License](#license)
 
@@ -268,6 +270,7 @@ undoc convert presentation.pptx --section-markers
 | `--section-markers` | Insert `<!-- slide/sheet N: Name -->` markers (PPTX/XLSX) | false |
 | `--emit-page-breaks` | Emit `---` for hard page breaks | false |
 | `--include-headers-footers` | Include section headers/footers as blockquotes | false |
+| `--include-hidden` | Write [hidden text, sheets and slides](#what-a-document-hides) too | false |
 | `--lossless` | Enable both `--emit-page-breaks` and `--include-headers-footers` | false |
 | `-q, --quiet` | Suppress progress output | false |
 
@@ -313,6 +316,7 @@ undoc markdown document.docx --lossless -o output.md
 | `--section-markers` | Insert `<!-- slide/sheet N: Name -->` markers (PPTX/XLSX) | false |
 | `--emit-page-breaks` | Emit `---` for hard page breaks | false |
 | `--include-headers-footers` | Include section headers/footers as blockquotes | false |
+| `--include-hidden` | Write [hidden text, sheets and slides](#what-a-document-hides) too | false |
 | `--lossless` | Enable both `--emit-page-breaks` and `--include-headers-footers` | false |
 
 ### Convert to Plain Text
@@ -812,6 +816,28 @@ Complete document structure with metadata:
 | PowerPoint 97-2003 | .ppt | Supported |
 
 ---
+
+## What a Document Hides
+
+Hidden text, sheets and slides are read and marked in the model and in JSON (`"hidden": true` on a run or
+a picture, `"visibility": "hidden"` on a sheet or slide), and left out of Markdown, plain text and extracted
+tables. Nothing is dropped unsaid: `Document::hidden_content()` counts it in every binding, `undoc info`
+shows it, and the commands report it on standard error. `RenderOptions::with_include_hidden(true)`, or
+`--include-hidden`, writes it like the rest.
+
+| | Word (`.docx`, `.doc`) | Excel (`.xlsx`, `.xls`) | PowerPoint (`.pptx`, `.ppt`) |
+|---|---|---|---|
+| Hidden text, by its own formatting or its style | left out, counted | -- | -- |
+| Hidden and very hidden sheets | -- | left out, counted | -- |
+| Hidden slides | -- | -- | left out, counted |
+| Hidden rows and columns | -- | **written**: filters and outlines hide them too | -- |
+| Hidden shapes | **written** | **written** | **written** |
+| Deleted text of tracked changes | left out unless `RevisionHandling` asks for it; not counted | -- | -- |
+| Comments | not read | **written**, after the text of their cell | not read |
+| Speaker notes | -- | -- | **written** |
+
+Text that only looks hidden -- white on white, too small to read, covered by a picture -- is written like
+any other.
 
 ## Feature Flags
 

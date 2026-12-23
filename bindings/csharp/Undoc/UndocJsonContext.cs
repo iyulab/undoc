@@ -9,6 +9,7 @@ namespace Undoc;
 /// </summary>
 [JsonSerializable(typeof(string[]))]
 [JsonSerializable(typeof(TableText[]))]
+[JsonSerializable(typeof(HiddenContent))]
 [JsonSerializable(typeof(RenderInfoPayload))]
 [JsonSerializable(typeof(RenderOptionsPayload))]
 [JsonSerializable(typeof(RenderOptionsJson))]

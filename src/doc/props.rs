@@ -261,6 +261,8 @@ pub(super) struct StyleInfo {
     pub outline_level: Option<u8>,
     pub ilfo: Option<u16>,
     pub ilvl: Option<u8>,
+    /// Whether its text is hidden text.
+    pub hidden: Option<bool>,
 }
 
 /// Built-in style identifiers that mean "heading": `sti` 1–9 are "heading 1" … "heading 9".
@@ -329,27 +331,47 @@ pub(super) fn read_styles(table: &[u8], stshf: FcLcb) -> Vec<StyleInfo> {
             outline_level: own.outline_level,
             ilfo: own.ilfo,
             ilvl: own.ilvl,
+            hidden: style_chpx(std, cb_base as usize).and_then(super::chars::hidden_by),
         });
     }
     inherit(&mut styles, &bases);
     styles
 }
 
+const STK_PARAGRAPH: u16 = 1;
+const STK_CHARACTER: u16 = 2;
+
+/// The formatting block of a style at index `n` after its name: each is a 16-bit size, then
+/// that many bytes, padded to an even length.
+fn style_block(std: &[u8], cb_base: usize, n: usize) -> Option<&[u8]> {
+    // The name's length, its characters and their terminator.
+    let mut at = cb_base + 2 + (usize::from(u16_at(std, cb_base)?) + 1) * 2;
+    for _ in 0..n {
+        let size = usize::from(u16_at(std, at)?);
+        at += 2 + size + size % 2;
+    }
+    let size = usize::from(u16_at(std, at)?);
+    std.get(at + 2..at + 2 + size)
+}
+
+/// The character properties a style states: the second block of a paragraph style, the only
+/// one of a character style ([MS-DOC] `StkParaGRLPUPX`, `StkCharGRLPUPX`).
+fn style_chpx(std: &[u8], cb_base: usize) -> Option<&[u8]> {
+    match u16_at(std, 2)? & 0xF {
+        STK_PARAGRAPH => style_block(std, cb_base, 1),
+        STK_CHARACTER => style_block(std, cb_base, 0),
+        _ => None,
+    }
+}
+
 /// The paragraph properties a paragraph style (`stk` 1) states: the first formatting block
 /// after its name ([MS-DOC] `StkParaGRLPUPX`), a size, then what `PapxInFkp` holds.
 fn style_papx(std: &[u8], cb_base: usize) -> ParaProps {
-    const STK_PARAGRAPH: u16 = 1;
     let mut props = ParaProps::default();
     if u16_at(std, 2).map(|kind_and_base| kind_and_base & 0xF) != Some(STK_PARAGRAPH) {
         return props;
     }
-    let grpprl = u16_at(std, cb_base).and_then(|name_len| {
-        // The length, the characters and their terminator.
-        let at = cb_base + 2 + (usize::from(name_len) + 1) * 2;
-        let size = usize::from(u16_at(std, at)?);
-        std.get(at + 2..at + 2 + size)?.get(2..)
-    });
-    if let Some(grpprl) = grpprl {
+    if let Some(grpprl) = style_block(std, cb_base, 0).and_then(|block| block.get(2..)) {
         apply_papx(&mut props, grpprl);
     }
     props
@@ -366,6 +388,7 @@ fn inherit(styles: &mut [StyleInfo], bases: &[Option<usize>]) {
             style.outline_level = style.outline_level.or(base.outline_level);
             style.ilfo = style.ilfo.or(base.ilfo);
             style.ilvl = style.ilvl.or(base.ilvl);
+            style.hidden = style.hidden.or(base.hidden);
         }
     }
 }

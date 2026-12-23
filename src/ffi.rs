@@ -348,6 +348,7 @@ unparser_shared::export_string_getter!(
 ///   "strip_redundant_emphasis_in_headings": bool,
 ///   "emit_page_breaks": bool,
 ///   "include_headers_footers": bool,
+///   "include_hidden": bool,
 ///   "callout_blockquote": bool,
 ///   "section_markers": "none" | "comment"
 /// }
@@ -376,6 +377,7 @@ struct FfiRenderOptions {
     strip_redundant_emphasis_in_headings: Option<bool>,
     emit_page_breaks: Option<bool>,
     include_headers_footers: Option<bool>,
+    include_hidden: Option<bool>,
     callout_blockquote: Option<bool>,
     section_markers: Option<FfiSectionMarkerStyle>,
 }
@@ -493,6 +495,9 @@ impl TryFrom<FfiRenderOptions> for RenderOptions {
         }
         if let Some(v) = ffi.include_headers_footers {
             options.include_headers_footers = v;
+        }
+        if let Some(v) = ffi.include_hidden {
+            options.include_hidden = v;
         }
         if let Some(v) = ffi.callout_blockquote {
             options.callout_blockquote = v;
@@ -676,7 +681,7 @@ unparser_shared::export_string_getter!(
     /// table as CSV (RFC 4180), or tab-separated when `tsv` is non-zero. A table nested in a
     /// cell is a table of its own, right after the one that holds it. A merged cell's text is
     /// in its top-left position and the positions it covers are empty; records end with CRLF.
-    /// `[]` when the document has no tables.
+    /// `[]` when the document has no tables. Hidden sheets, slides and text are left out.
     ///
     /// # Safety
     ///
@@ -689,6 +694,7 @@ unparser_shared::export_string_getter!(
         let document = &(*doc).inner;
         let delimiter = if tsv != 0 { '\t' } else { ',' };
         let tables: Vec<serde_json::Value> = document
+            .as_rendered(false)
             .tables()
             .map(|(section, index, table)| {
                 serde_json::json!({
@@ -699,6 +705,26 @@ unparser_shared::export_string_getter!(
             })
             .collect();
         serde_json::to_string(&tables).map_err(json_err)
+    }
+);
+
+unparser_shared::export_string_getter!(
+    /// Get how much of the document is hidden, as JSON:
+    /// `{"sections","characters","images"}` — the hidden sheets or slides, and the characters
+    /// of hidden text and the pictures in it in the sections that are shown. That is what
+    /// Markdown, text and tables leave out; `include_hidden` keeps it in Markdown, and JSON
+    /// always has it, marked.
+    ///
+    /// # Safety
+    ///
+    /// - `doc` must be a valid document handle.
+    /// - Returns null on error. Use `undoc_last_error` to get the error message.
+    /// - The returned string must be freed with `undoc_free_string`.
+    LAST_ERROR,
+    undoc_hidden_content(doc: UndocDocument),
+    {
+        let document = &(*doc).inner;
+        serde_json::to_string(&document.hidden_content()).map_err(json_err)
     }
 );
 
@@ -1243,6 +1269,30 @@ mod tests {
         unsafe { undoc_free_document(doc) };
 
         assert!(unsafe { undoc_tables(ptr::null(), 0) }.is_null());
+        assert_eq!(undoc_last_error_kind(), UNDOC_ERROR_INVALID_ARGUMENT);
+    }
+
+    #[test]
+    fn hidden_text_is_counted_and_kept_on_request() {
+        let data = docx_with_body(
+            "<w:p><w:r><w:t>shown</w:t></w:r>\
+             <w:r><w:rPr><w:vanish/></w:rPr><w:t>secret</w:t></w:r></w:p>",
+        );
+        let doc = unsafe { undoc_parse_bytes(data.as_ptr(), data.len()) };
+        assert!(!doc.is_null());
+        assert_eq!(
+            take_string(unsafe { undoc_hidden_content(doc) }),
+            r#"{"sections":0,"characters":6,"images":0}"#
+        );
+        let with = |options: &str| {
+            let options = CString::new(options).unwrap();
+            take_string(unsafe { undoc_to_markdown_with_options(doc, options.as_ptr()) })
+        };
+        assert_eq!(with("{}").trim(), "shown");
+        assert_eq!(with(r#"{"include_hidden":true}"#).trim(), "shownsecret");
+        unsafe { undoc_free_document(doc) };
+
+        assert!(unsafe { undoc_hidden_content(ptr::null()) }.is_null());
         assert_eq!(undoc_last_error_kind(), UNDOC_ERROR_INVALID_ARGUMENT);
     }
 

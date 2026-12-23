@@ -5,11 +5,13 @@
 //! and renderers convert them to output formats like Markdown.
 
 mod document;
+mod hidden;
 mod paragraph;
 mod resource;
 mod table;
 
 pub use document::*;
+pub use hidden::{HiddenContent, Visibility};
 pub use paragraph::*;
 pub use resource::*;
 pub use table::*;

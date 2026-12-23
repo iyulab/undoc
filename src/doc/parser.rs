@@ -139,12 +139,13 @@ impl DocParser {
                 let (Some(&from), Some(&to)) = (txt.get(i), txt.get(i + 1)) else {
                     break;
                 };
-                let text = note_text(&text::read_chars(
+                let chars = text::read_chars(
                     &word_document,
                     &pieces,
                     story.saturating_add(from),
                     story.saturating_add(to.max(from)),
-                )?);
+                )?;
+                let text = note_text(&chars, |fc| shown_as(&papx, &chpx, &styles, fc).hidden);
                 notes.push(Note {
                     cp,
                     label: format!("{marker}{}", i + 1),
@@ -174,10 +175,10 @@ impl DocParser {
             doc.add_resource(id, resource);
         }
         // Note bodies close the section, as the .docx reader writes them.
-        for note in notes.iter().filter(|n| !n.text.is_empty()) {
+        for note in notes.iter().filter(|n| !n.text.runs.is_empty()) {
             section.add_block(Block::Note {
                 label: note.label.clone(),
-                content: vec![Paragraph::with_text(note.text.clone())],
+                content: vec![note.text.clone()],
             });
         }
         // The first section's headers and footers — the stories Word shows on odd pages,
@@ -194,7 +195,8 @@ impl DocParser {
                 story.saturating_add(from),
                 story.saturating_add(to.max(from)),
             )?;
-            let paragraphs = story_paragraphs(&chars);
+            let paragraphs =
+                story_paragraphs(&chars, |fc| shown_as(&papx, &chpx, &styles, fc).hidden);
             Ok((!paragraphs.is_empty()).then_some(paragraphs))
         };
         section.header = read_story(HDD_ODD_HEADER)?;
@@ -221,11 +223,66 @@ fn read_stream(container: &mut crate::cfb_open::Container<'_>, name: &str) -> Re
 const HDD_ODD_HEADER: usize = 7;
 const HDD_ODD_FOOTER: usize = 9;
 
+/// The properties of the character at `fc`, with whether it is hidden decided over its
+/// character style and the style of its paragraph.
+fn shown_as(papx: &PapxIndex, chpx: &ChpxIndex, styles: &[StyleInfo], fc: u32) -> CharProps {
+    let props = chpx.at(fc);
+    let of = |istd: u16| styles.get(istd as usize).and_then(|style| style.hidden);
+    let by_style = props
+        .istd
+        .and_then(of)
+        .or_else(|| of(papx.at(fc).map_or(0, |para| para.istd)))
+        .unwrap_or(false);
+    props.resolved(by_style)
+}
+
+/// A line of text as it is read, each run of whitespace one space and none at its ends: runs, a
+/// new one where hidden text begins or ends.
+#[derive(Default)]
+struct Line {
+    runs: Vec<TextRun>,
+    /// Whitespace waiting for the text after it, and whether all of it is hidden.
+    space: Option<bool>,
+}
+
+impl Line {
+    fn push(&mut self, ch: char, hidden: bool) {
+        if ch.is_whitespace() {
+            self.space = Some(self.space.unwrap_or(true) && hidden);
+            return;
+        }
+        if let Some(space_hidden) = self.space.take() {
+            if !self.runs.is_empty() {
+                self.append(' ', space_hidden);
+            }
+        }
+        self.append(ch, hidden);
+    }
+
+    fn append(&mut self, ch: char, hidden: bool) {
+        match self.runs.last_mut() {
+            Some(run) if run.style.hidden == hidden => run.text.push(ch),
+            _ => {
+                let mut run = TextRun::plain(ch);
+                run.style.hidden = hidden;
+                self.runs.push(run);
+            }
+        }
+    }
+
+    fn into_paragraph(self) -> Paragraph {
+        Paragraph {
+            runs: self.runs,
+            ..Paragraph::default()
+        }
+    }
+}
+
 /// A header or footer story as paragraphs: field instructions dropped, results kept, control
 /// characters left out.
-fn story_paragraphs(chars: &[DocChar]) -> Vec<Paragraph> {
+fn story_paragraphs(chars: &[DocChar], hidden: impl Fn(u32) -> bool) -> Vec<Paragraph> {
     let mut paragraphs = Vec::new();
-    let mut line = String::new();
+    let mut line = Line::default();
     // Each open field: whether its result has started.
     let mut fields: Vec<bool> = Vec::new();
     for c in chars {
@@ -241,21 +298,15 @@ fn story_paragraphs(chars: &[DocChar]) -> Vec<Paragraph> {
             }
             _ if fields.iter().any(|r| !r) => {}
             PARAGRAPH_END | CELL_END => {
-                let text = line.split_whitespace().collect::<Vec<_>>().join(" ");
-                if !text.is_empty() {
-                    paragraphs.push(Paragraph::with_text(text));
-                }
-                line.clear();
+                paragraphs.push(std::mem::take(&mut line).into_paragraph());
             }
-            '\t' | LINE_BREAK => line.push(' '),
+            '\t' | LINE_BREAK => line.push(' ', hidden(c.fc)),
             ch if (ch as u32) < 0x20 => {}
-            ch => line.push(ch),
+            ch => line.push(ch, hidden(c.fc)),
         }
     }
-    let text = line.split_whitespace().collect::<Vec<_>>().join(" ");
-    if !text.is_empty() {
-        paragraphs.push(Paragraph::with_text(text));
-    }
+    paragraphs.push(line.into_paragraph());
+    paragraphs.retain(|para| !para.runs.is_empty());
     paragraphs
 }
 
@@ -263,7 +314,7 @@ fn story_paragraphs(chars: &[DocChar]) -> Vec<Paragraph> {
 struct Note {
     cp: u32,
     label: String,
-    text: String,
+    text: Paragraph,
 }
 
 /// The character positions of a `PLC` whose data elements are `data_size` bytes each — its
@@ -288,17 +339,18 @@ fn plc_positions(table: &[u8], plc: FcLcb, data_size: usize) -> Vec<u32> {
 
 /// A note's text on one line: its own reference mark and control characters dropped,
 /// paragraph marks read as spaces.
-fn note_text(chars: &[DocChar]) -> String {
-    let mut out = String::new();
+fn note_text(chars: &[DocChar], hidden: impl Fn(u32) -> bool) -> Paragraph {
+    let mut out = Line::default();
     for c in chars {
         match c.ch {
-            PARAGRAPH_END | CELL_END | LINE_BREAK => out.push(' '),
-            '\t' => out.push(' '),
+            // A mark between two paragraphs keeps them apart, whether or not it is shown.
+            PARAGRAPH_END | CELL_END | LINE_BREAK => out.push(' ', false),
+            '\t' => out.push(' ', hidden(c.fc)),
             ch if (ch as u32) < 0x20 => {}
-            ch => out.push(ch),
+            ch => out.push(ch, hidden(c.fc)),
         }
     }
-    out.split_whitespace().collect::<Vec<_>>().join(" ")
+    out.into_paragraph()
 }
 
 /// A field being read: its instruction text, and whether its result has started.
@@ -410,7 +462,13 @@ impl<'a> Assembler<'a> {
                 PAGE_BREAK => {
                     self.flush_run();
                     match self.runs.last_mut() {
-                        Some(run) => run.page_break = true,
+                        Some(run) if !run.style.hidden => run.page_break = true,
+                        // A page break shows wherever it stands: beside hidden text it is a
+                        // run of its own.
+                        Some(_) => self.runs.push(TextRun {
+                            page_break: true,
+                            ..TextRun::default()
+                        }),
                         None => {
                             self.close_table();
                             self.blocks.push(Block::PageBreak);
@@ -419,8 +477,18 @@ impl<'a> Assembler<'a> {
                 }
                 LINE_BREAK => {
                     self.flush_run();
-                    if let Some(run) = self.runs.last_mut() {
-                        run.line_break = true;
+                    let hidden = self.props_at(c.fc).hidden;
+                    match self.runs.last_mut() {
+                        Some(run) if run.style.hidden == hidden => run.line_break = true,
+                        Some(_) => {
+                            let mut run = TextRun {
+                                line_break: true,
+                                ..TextRun::default()
+                            };
+                            run.style.hidden = hidden;
+                            self.runs.push(run);
+                        }
+                        None => {}
                     }
                 }
                 PICTURE => self.picture(c.fc),
@@ -428,7 +496,9 @@ impl<'a> Assembler<'a> {
                 NOTE_REFERENCE => {
                     if let Some(note) = self.notes.iter().find(|n| n.cp == c.cp) {
                         self.flush_run();
-                        self.runs.push(TextRun::note_reference(note.label.clone()));
+                        let mut run = TextRun::note_reference(note.label.clone());
+                        run.style.hidden = self.props_at(c.fc).hidden;
+                        self.runs.push(run);
                     }
                 }
                 OPTIONAL_HYPHEN => {}
@@ -449,9 +519,7 @@ impl<'a> Assembler<'a> {
     /// A floating picture: its bytes become a resource (once, however many anchors show it), and
     /// the paragraph holding the anchor references it.
     fn floating(&mut self, cp: u32, fc: u32) {
-        if self.chpx.at(fc).hidden {
-            return;
-        }
+        let hidden = self.props_at(fc).hidden;
         let Some(drawing) = self.drawing else {
             return;
         };
@@ -474,15 +542,13 @@ impl<'a> Assembler<'a> {
             alt_text: anchor.alt_text.clone(),
             width: None,
             height: None,
+            hidden,
         });
     }
 
     /// An inline picture: its bytes become a resource, and the paragraph references it.
     fn picture(&mut self, fc: u32) {
-        let props = self.chpx.at(fc);
-        if props.hidden {
-            return;
-        }
+        let props = self.props_at(fc);
         let Some(picture) = props
             .picture
             .and_then(|offset| super::pictures::read(self.data, offset))
@@ -498,17 +564,18 @@ impl<'a> Assembler<'a> {
             alt_text: picture.alt_text,
             width: None,
             height: None,
+            hidden: props.hidden,
         });
         self.resources.push((id, resource));
     }
 
+    fn props_at(&self, fc: u32) -> CharProps {
+        shown_as(self.papx, self.chpx, self.styles, fc)
+    }
+
     /// Append a character of document text, starting a new run where its formatting changes.
-    /// Hidden text is not document content.
     fn push_char(&mut self, ch: char, fc: u32) {
-        let props = self.chpx.at(fc);
-        if props.hidden {
-            return;
-        }
+        let props = self.props_at(fc);
         if props != self.props {
             self.flush_run();
             self.props = props;
@@ -573,6 +640,7 @@ impl<'a> Assembler<'a> {
                 strikethrough: p.strike,
                 superscript: p.superscript,
                 subscript: p.subscript,
+                hidden: p.hidden,
                 ..TextStyle::default()
             },
         );
@@ -590,7 +658,7 @@ impl<'a> Assembler<'a> {
         self.runs.push(run);
     }
 
-    fn take_paragraph(&mut self, props: Option<&ParaProps>) -> Paragraph {
+    fn take_paragraph(&mut self, props: Option<&ParaProps>, mark: u32) -> Paragraph {
         self.flush_run();
         let mut paragraph = Paragraph::new();
         paragraph.runs = std::mem::take(&mut self.runs);
@@ -599,7 +667,13 @@ impl<'a> Assembler<'a> {
             let style = self.styles.get(props.istd as usize);
             let ilfo = props.ilfo.or(style.and_then(|s| s.ilfo)).unwrap_or(0);
             let ilvl = props.ilvl.or(style.and_then(|s| s.ilvl)).unwrap_or(0);
-            if let Some(level) = (ilfo > 0).then(|| self.lists.level(ilfo, ilvl)).flatten() {
+            // A paragraph hidden whole, mark and all, is no item: it uses up no number.
+            let hidden =
+                self.props_at(mark).hidden && paragraph.runs.iter().all(|run| run.style.hidden);
+            if let Some(level) = (ilfo > 0 && !hidden)
+                .then(|| self.lists.level(ilfo, ilvl))
+                .flatten()
+            {
                 let number = self.counter.next(&level, ilvl);
                 paragraph.list_info = Some(ListInfo {
                     list_type: level.kind,
@@ -643,7 +717,7 @@ impl<'a> Assembler<'a> {
         let in_table = props.as_ref().is_some_and(|p| p.in_table);
         let row_end = props.as_ref().is_some_and(|p| p.row_end);
         let inner_row_end = props.as_ref().is_some_and(|p| p.inner_row_end);
-        let paragraph = self.take_paragraph(props.as_ref());
+        let paragraph = self.take_paragraph(props.as_ref(), fc);
 
         if !in_table {
             self.close_table();
@@ -755,7 +829,7 @@ fn merge_rows(rows: &mut [Row], edges: &[Vec<i16>], merges: &[Vec<VertMerge>]) {
                         origin.content.extend(
                             moved
                                 .into_iter()
-                                .filter(|p| !p.plain_text().trim().is_empty()),
+                                .filter(|p| !p.text_with_hidden().trim().is_empty()),
                         );
                         dropped.push((r, i));
                     }

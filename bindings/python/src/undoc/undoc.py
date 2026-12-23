@@ -244,6 +244,7 @@ class Undoc:
         strip_redundant_emphasis_in_headings: bool = True,
         emit_page_breaks: bool = False,
         include_headers_footers: bool = False,
+        include_hidden: bool = False,
         callout_blockquote: bool = False,
         section_markers: str = "none",
     ) -> str:
@@ -280,6 +281,9 @@ class Undoc:
                 a whole heading or header cell
             emit_page_breaks: Write ``---`` for hard page breaks
             include_headers_footers: Render DOCX headers and footers
+            include_hidden: Render hidden text, sheets and slides like the rest;
+                by default they are left out, and :attr:`hidden_content` says
+                how much that was
             callout_blockquote: A 1x1 table of emphasized text as a blockquote
             section_markers: ``"none"`` or ``"comment"`` (a comment before
                 each slide or sheet)
@@ -307,6 +311,7 @@ class Undoc:
             "strip_redundant_emphasis_in_headings": strip_redundant_emphasis_in_headings,
             "emit_page_breaks": emit_page_breaks,
             "include_headers_footers": include_headers_footers,
+            "include_hidden": include_hidden,
             "callout_blockquote": callout_blockquote,
             "section_markers": section_markers,
         }).encode("utf-8")
@@ -413,13 +418,30 @@ class Undoc:
             merged cell's text is in its top-left position and the positions it
             covers are empty, so every record has the same number of fields;
             records end with CRLF. ``pandas.read_csv(io.StringIO(t["text"]))``
-            reads one. An empty list when the document has no tables.
+            reads one. Hidden sheets, slides and text are left out. An empty
+            list when the document has no tables.
 
         Raises:
             UndocError: If the tables cannot be produced.
         """
         result = self._lib.undoc_tables(self._handle, 1 if tsv else 0)
         result = _require_result_ptr(self._lib, result, "Failed to get tables")
+        return json.loads(_copy_and_free_utf8_ptr(self._lib, result))
+
+    @property
+    def hidden_content(self) -> Dict[str, int]:
+        """How much of the document is hidden.
+
+        ``{"sections", "characters", "images"}``: the hidden sheets or slides,
+        and the characters of hidden text and the pictures in it in the sections
+        that are shown. That is what Markdown, text and tables leave out;
+        ``to_markdown(include_hidden=True)`` keeps it, and JSON always has it,
+        marked.
+        """
+        result = self._lib.undoc_hidden_content(self._handle)
+        result = _require_result_ptr(
+            self._lib, result, "Failed to get hidden content"
+        )
         return json.loads(_copy_and_free_utf8_ptr(self._lib, result))
 
     def get_resource_ids(self) -> List[str]:

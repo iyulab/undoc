@@ -138,6 +138,12 @@ pub struct TextStyle {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub code: bool,
 
+    /// Hidden text: the document holds it and does not show it. Kept here, and left out of
+    /// what is rendered unless
+    /// [`RenderOptions::include_hidden`](crate::render::RenderOptions::include_hidden) is set.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
+
     /// Font name
     #[serde(skip_serializing_if = "Option::is_none")]
     pub font: Option<String>,
@@ -318,6 +324,10 @@ pub struct InlineImage {
     /// Height in EMUs
     #[serde(skip_serializing_if = "Option::is_none")]
     pub height: Option<u32>,
+
+    /// Whether the picture stands in hidden text (see [`TextStyle::hidden`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
 }
 
 /// An element within a paragraph (text run or inline image).
@@ -413,12 +423,19 @@ impl Paragraph {
         self.runs.push(run);
     }
 
-    /// Get the plain text content.
+    /// Get the plain text content: neither deleted nor hidden text is part of it.
     pub fn plain_text(&self) -> String {
+        self.text_of(|run| run.revision != RevisionType::Deleted && !run.style.hidden)
+    }
+
+    /// The plain text with the hidden text in it.
+    #[cfg(any(feature = "doc", feature = "docx"))]
+    pub(crate) fn text_with_hidden(&self) -> String {
         self.text_of(|run| run.revision != RevisionType::Deleted)
     }
 
-    /// The text of the runs `shown` accepts; the breaks of the others stay.
+    /// The text of the runs `shown` accepts; the breaks of the others stay, but for those of
+    /// hidden text, which are as hidden as it is.
     pub(crate) fn text_of(&self, shown: impl Fn(&TextRun) -> bool) -> String {
         let mut text = String::new();
 
@@ -428,6 +445,8 @@ impl Paragraph {
                 if let Some(label) = &run.note {
                     text.push_str(&format!("[^{label}]"));
                 }
+            } else if run.style.hidden {
+                continue;
             }
             if run.line_break {
                 text.push('\n');

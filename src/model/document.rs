@@ -1,6 +1,6 @@
 //! Document model structures.
 
-use super::{Paragraph, Resource, Table};
+use super::{Paragraph, Resource, Table, Visibility};
 use crate::detect::FormatType;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -99,6 +99,12 @@ pub struct Section {
     /// Section name (sheet name for XLSX, slide title for PPTX)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+
+    /// Whether the sheet or slide is shown. A hidden one is read like any other, and left out
+    /// of what is rendered unless
+    /// [`RenderOptions::include_hidden`](crate::render::RenderOptions::include_hidden) is set.
+    #[serde(default, skip_serializing_if = "Visibility::is_visible")]
+    pub visibility: Visibility,
 
     /// Content blocks
     #[serde(default)]
@@ -223,7 +229,8 @@ impl Document {
     /// (from 1 — a sheet, a slide, a document section) and the table's place among that
     /// section's tables (from 1) — the names `undoc tables` writes them under
     /// (`s<section>-t<n>`). A table nested in a cell is a table of its own, right after the
-    /// one that holds it.
+    /// one that holds it. The tables of hidden sheets and slides are among them: their
+    /// section's [`Section::visibility`] tells.
     pub fn tables(&self) -> impl Iterator<Item = (usize, usize, &Table)> {
         self.sections.iter().enumerate().flat_map(|(s, section)| {
             let mut found = Vec::new();
@@ -239,10 +246,11 @@ impl Document {
         })
     }
 
-    /// Extract all text content as a single string.
+    /// Extract all text content as a single string: what the document shows, so not its
+    /// hidden text, sheets or slides.
     pub fn plain_text(&self) -> String {
         let mut text = String::new();
-        for section in &self.sections {
+        for section in self.sections.iter().filter(|s| s.visibility.is_visible()) {
             for block in &section.content {
                 match block {
                     Block::Paragraph(para) => {

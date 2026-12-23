@@ -194,6 +194,7 @@ unrecognised value degrades to a generic failure rather than going unhandled. `K
 - `ToText()` - Convert to plain text
 - `ToJson(bool compact)` - Convert to JSON
 - `PlainText()` - Get plain text (fast extraction)
+- `GetHiddenContent()` - How much of the document is hidden, and so left out of Markdown, text and tables (`HiddenContent`): `Sections` (hidden sheets or slides), `Characters` of hidden text and `Images` in it. `MarkdownOptions.IncludeHidden` keeps it; JSON always has it, marked.
 - `GetTables(bool tsv = false)` - Every table as CSV (RFC 4180), or tab-separated, in reading order (`IReadOnlyList<TableText>`): `Section`, `Index` (its place in the section, from 1) and `Text`. A table nested in a cell is a table of its own, right after the one that holds it; a merged cell's text is in its top-left position and the positions it covers are empty.
 - `GetResourceIds()` - List of resource IDs
 - `GetResourceInfo(string id)` - Resource metadata as JsonDocument
@@ -222,7 +223,7 @@ Every property reaches the native library and defaults to the library's own valu
 - `PreserveLineBreaks`, `IncludeEmptyParagraphs`, `ListMarker`
 - `Cleanup` - a `CleanupPreset`, or `null` for none (default)
 - `RevisionHandling` - `AcceptAll` (default), `RejectAll`, `ShowMarkup`
-- `StripRedundantEmphasisInHeadings`, `EmitPageBreaks`, `IncludeHeadersFooters`, `CalloutBlockquote`
+- `StripRedundantEmphasisInHeadings`, `EmitPageBreaks`, `IncludeHeadersFooters`, `IncludeHidden`, `CalloutBlockquote`
 - `SectionMarkers` - `None` or `Comment` (a comment before each slide or sheet)
 
 A value the library cannot honour throws `UndocException` with `UndocErrorKind.InvalidArgument`.

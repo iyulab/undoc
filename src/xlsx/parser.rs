@@ -7,7 +7,7 @@ use crate::decode::{normalize_line_endings, resolve_general_ref};
 use crate::error::{Error, Result};
 use crate::model::{
     Block, Cell, CellAlignment, Document, InlineImage, Metadata, Paragraph, Resource, ResourceRole,
-    Section, Table, TextRun,
+    Section, Table, TextRun, Visibility,
 };
 use crate::sheet::{MergeRange, SheetTableBuilder};
 use std::collections::HashMap;
@@ -24,6 +24,7 @@ struct SheetInfo {
     #[allow(dead_code)]
     sheet_id: String,
     rel_id: String,
+    visibility: Visibility,
 }
 
 struct BuildSheetCellContext<'a> {
@@ -109,6 +110,7 @@ impl XlsxParser {
                     let mut name = String::new();
                     let mut sheet_id = String::new();
                     let mut rel_id = String::new();
+                    let mut visibility = Visibility::Visible;
 
                     for attr in e.attributes().flatten() {
                         // The relationship id is `<prefix>:id` for whatever prefix the
@@ -123,6 +125,14 @@ impl XlsxParser {
                             "id" => {
                                 rel_id = attr.value.to_string();
                             }
+                            // ECMA-376 Part 1, 18.18.68 `ST_SheetState`.
+                            "state" => {
+                                visibility = match attr.value.as_ref() {
+                                    "hidden" => Visibility::Hidden,
+                                    "veryHidden" => Visibility::VeryHidden,
+                                    _ => Visibility::Visible,
+                                };
+                            }
                             _ => {}
                         }
                     }
@@ -132,6 +142,7 @@ impl XlsxParser {
                             name,
                             sheet_id,
                             rel_id,
+                            visibility,
                         });
                     }
                 }
@@ -259,6 +270,7 @@ impl XlsxParser {
     ) -> Result<Section> {
         let mut section = Section::new(idx);
         section.name = Some(sheet.name.clone());
+        section.visibility = sheet.visibility;
 
         if let Some(target) = self.relationships.get(&sheet.rel_id) {
             let sheet_path = if let Some(stripped) = target.strip_prefix('/') {
@@ -1273,6 +1285,7 @@ impl XlsxParser {
             alt_text: None,
             width: None,
             height: None,
+            hidden: false,
         };
         match cell.content.first_mut() {
             Some(para) => para.images.push(image),

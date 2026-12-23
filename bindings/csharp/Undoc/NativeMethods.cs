@@ -315,6 +315,12 @@ internal static class NativeMethods
     public static extern IntPtr undoc_tables(IntPtr doc, int tsv);
 
     /// <summary>
+    /// Get how much of the document is hidden, as a JSON object.
+    /// </summary>
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern IntPtr undoc_hidden_content(IntPtr doc);
+
+    /// <summary>
     /// Get all resource IDs as a JSON array.
     /// </summary>
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]

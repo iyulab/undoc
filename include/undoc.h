@@ -141,7 +141,8 @@ char* undoc_to_markdown(const UndocDocument* doc, int flags);
  *     "cleanup_preset": "none" | "minimal" | "standard" | "aggressive", "refine": bool,
  *     "revision_handling": "accept_all" | "reject_all" | "show_markup",
  *     "strip_redundant_emphasis_in_headings": bool, "emit_page_breaks": bool,
- *     "include_headers_footers": bool, "callout_blockquote": bool,
+ *     "include_headers_footers": bool, "include_hidden": bool,
+ *     "callout_blockquote": bool,
  *     "section_markers": "none" | "comment" }
  *
  * A field outside this schema, or a value the library cannot honour, fails with
@@ -224,7 +225,8 @@ char* undoc_get_author(const UndocDocument* doc);
  * (from 1), and the table as CSV (RFC 4180) — tab-separated when tsv is
  * non-zero. A table nested in a cell is a table of its own, right after the one
  * that holds it. A merged cell's text is in its top-left position and the
- * positions it covers are empty; records end with CRLF.
+ * positions it covers are empty; records end with CRLF. Hidden sheets, slides
+ * and text are left out.
  *
  * @param doc Document handle
  * @param tsv Non-zero for tab-separated instead of comma-separated
@@ -232,6 +234,18 @@ char* undoc_get_author(const UndocDocument* doc);
  *         Must be freed with undoc_free_string().
  */
 char* undoc_tables(const UndocDocument* doc, int tsv);
+
+/**
+ * How much of the document is hidden, as a JSON object
+ * {"sections","characters","images"}: the hidden sheets or slides, and the
+ * characters of hidden text and the pictures in it in the sections that are
+ * shown. That is what Markdown, text and tables leave out; "include_hidden"
+ * keeps it in Markdown, and JSON always has it, marked.
+ *
+ * @param doc Document handle
+ * @return JSON string or NULL on error. Must be freed with undoc_free_string().
+ */
+char* undoc_hidden_content(const UndocDocument* doc);
 
 /**
  * Get the ids of all embedded resources as a JSON array.

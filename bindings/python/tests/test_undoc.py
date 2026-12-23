@@ -516,6 +516,25 @@ class TestGetTables:
         assert parse_bytes(create_minimal_docx_bytes(SAMPLE_TEXT)).get_tables() == []
 
 
+class TestHiddenContent:
+    """Hidden text is left out, counted, and kept on request."""
+
+    _BODY = (
+        "<w:p><w:r><w:t>shown</w:t></w:r>"
+        "<w:r><w:rPr><w:vanish/></w:rPr><w:t>secret</w:t></w:r></w:p>"
+    )
+
+    def test_hidden_text_is_counted_and_kept_on_request(self):
+        doc = parse_bytes(create_docx_with_body_bytes(self._BODY))
+        assert doc.to_markdown().strip() == "shown"
+        assert doc.to_markdown(include_hidden=True).strip() == "shownsecret"
+        assert doc.hidden_content == {"sections": 0, "characters": 6, "images": 0}
+
+    def test_nothing_hidden_counts_zero(self):
+        doc = parse_bytes(create_minimal_docx_bytes(SAMPLE_TEXT))
+        assert not any(doc.hidden_content.values())
+
+
 class TestResources:
     @pytest.fixture
     def docx_with_images(self):
