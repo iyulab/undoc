@@ -1546,13 +1546,7 @@ impl DocxParser {
                                 // A cell's paragraphs are its content, not the document's
                                 // outline: a heading style does not make a heading in a cell.
                                 para.heading = crate::model::HeadingLevel::None;
-                                // Only add non-empty paragraphs, and skip one repeating the
-                                // previous: Word may store a paragraph twice in a cell but
-                                // displays it once.
-                                let is_duplicate = cell_paragraphs.last().is_some_and(|last| {
-                                    last.text_with_hidden() == para.text_with_hidden()
-                                });
-                                if !para.is_empty() && !is_duplicate {
+                                if !para.is_empty() {
                                     cell_paragraphs.push(para);
                                 }
                             }
@@ -1581,13 +1575,10 @@ impl DocxParser {
                         "w:tc" => {
                             if row_span > 0 {
                                 // Use collected paragraphs, or empty paragraph if none
-                                // Deduplicate repeated paragraph blocks within cell
-                                // Word may store the same paragraph block twice but only displays once
                                 let content = if cell_paragraphs.is_empty() {
                                     vec![Paragraph::new()]
                                 } else {
-                                    let paragraphs = std::mem::take(&mut cell_paragraphs);
-                                    deduplicate_paragraph_block(paragraphs)
+                                    std::mem::take(&mut cell_paragraphs)
                                 };
                                 let cell = Cell {
                                     content,
@@ -2378,35 +2369,6 @@ fn blip_image(
         height: None,
         hidden,
     })
-}
-
-/// Deduplicate repeated paragraph blocks within a table cell.
-/// Word may store the same paragraph block twice but only displays one.
-/// This function checks if the first half and second half are identical
-/// and returns only the first half if so.
-fn deduplicate_paragraph_block(paragraphs: Vec<Paragraph>) -> Vec<Paragraph> {
-    let len = paragraphs.len();
-    if len < 2 {
-        return paragraphs;
-    }
-
-    // Check if paragraphs form a duplicated block (first half == second half)
-    if len.is_multiple_of(2) {
-        let half = len / 2;
-        let first_half = &paragraphs[..half];
-        let second_half = &paragraphs[half..];
-
-        let is_duplicate = first_half
-            .iter()
-            .zip(second_half.iter())
-            .all(|(a, b)| a.text_with_hidden() == b.text_with_hidden());
-
-        if is_duplicate {
-            return paragraphs.into_iter().take(half).collect();
-        }
-    }
-
-    paragraphs
 }
 
 #[cfg(test)]

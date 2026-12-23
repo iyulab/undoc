@@ -30,6 +30,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`제1장`, `1.2`) was nowhere. In DOCX the list comes from the style and the styles it is based on, at the level tied to
   the style (ECMA-376 17.3.1.19, 17.9.23), and `numId` 0 turns it off; in `.doc` it comes from the paragraph properties
   of the style sheet, as does the outline level of a style that is not a built-in heading.
+- **DOCX: a table cell keeps every paragraph.** One that repeated the paragraph before it was dropped, and so was the
+  second half of a cell whose halves are alike: a cell of `3,520`, `0`, `0`, `0`, `17,542` came out as `3,520`, `0`,
+  `17,542`, its values no longer in line with the labels beside them.
 - **DOCX: a list defined through a numbering style has its markers** (`w:numStyleLink`, `w:styleLink`), and neither the
   numbering a paragraph had before a tracked change nor that of a text box in it is taken for its own.
 

@@ -121,3 +121,25 @@ fn a_built_in_heading_style_without_an_outline_level_is_a_heading() {
     assert!(md.contains("## Risks"), "{md}");
     assert!(!md.contains("**Risks**"), "{md}");
 }
+
+/// `text` in a paragraph of its own `props`.
+fn para_with(props: &str, text: &str) -> String {
+    format!(r#"<w:p><w:pPr>{props}</w:pPr>{}</w:p>"#, run(text, ""))
+}
+
+#[test]
+fn a_cell_keeps_paragraphs_that_repeat() {
+    let cell = |lines: &[&str]| {
+        let paragraphs: String = lines.iter().map(|text| para_with("", text)).collect();
+        markdown(&format!(
+            "<w:tbl><w:tr><w:tc>{}</w:tc><w:tc>{}</w:tc></w:tr></w:tbl>",
+            para_with("", "label"),
+            paragraphs
+        ))
+    };
+    // One after another, and a second half like the first.
+    let md = cell(&["3,520", "0", "0", "0", "17,542"]);
+    assert!(md.contains("3,520<br>0<br>0<br>0<br>17,542"), "{md}");
+    let md = cell(&["Yes", "No", "Yes", "No"]);
+    assert!(md.contains("Yes<br>No<br>Yes<br>No"), "{md}");
+}
