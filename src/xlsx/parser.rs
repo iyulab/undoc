@@ -1340,6 +1340,7 @@ impl XlsxParser {
     ///            xdr:pic > xdr:spPr > a:xfrm > a:ext[@cx, @cy]
     fn parse_drawing_images(xml: &str, rels: &HashMap<String, String>) -> Result<Vec<Block>> {
         let mut images = Vec::new();
+        let hidden = crate::drawing::hidden_objects(xml);
         let mut reader = crate::decode::reader_for(xml);
         reader.config_mut().trim_text(true);
         let mut buf = Vec::new();
@@ -1457,12 +1458,23 @@ impl XlsxParser {
                         "pic" | "sp" if in_pic && (local_name.as_ref() == "sp") == is_shape => {
                             if let Some(rel_id) = current_rel_id.take() {
                                 if let Some(filename) = rels.get(&rel_id) {
-                                    images.push(Block::Image {
+                                    let image = Block::Image {
                                         resource_id: filename.clone(),
                                         alt_text: current_name.take(),
                                         width: current_width.take(),
                                         height: current_height.take(),
-                                    });
+                                    };
+                                    let at = reader.buffer_position();
+                                    images.push(
+                                        if hidden
+                                            .iter()
+                                            .any(|&(start, end)| start < at && at <= end)
+                                        {
+                                            image.into_hidden()
+                                        } else {
+                                            image
+                                        },
+                                    );
                                 }
                             }
                             in_pic = false;
@@ -2952,6 +2964,24 @@ mod tests {
     /// A shape filled with a picture (`xdr:sp > xdr:spPr > a:blipFill`) shows that image on
     /// the sheet like a picture does; a shape with a colour fill, or one whose text is all it
     /// has, adds no image.
+    #[test]
+    fn a_picture_that_is_not_displayed_is_marked_hidden() {
+        let picture = |properties: &str| {
+            format!(
+                r#"<xdr:oneCellAnchor><xdr:pic><xdr:nvPicPr><xdr:cNvPr id="2" name="P" {properties}/><xdr:cNvPicPr/></xdr:nvPicPr><xdr:blipFill><a:blip r:embed="rId1"/></xdr:blipFill><xdr:spPr/></xdr:pic></xdr:oneCellAnchor>"#
+            )
+        };
+        let xml = format!(
+            r#"<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">{}{}</xdr:wsDr>"#,
+            picture(r#"hidden="1""#),
+            picture("")
+        );
+        let rels = HashMap::from([("rId1".to_string(), "image1.png".to_string())]);
+        let images = XlsxParser::parse_drawing_images(&xml, &rels).unwrap();
+        assert!(matches!(&images[0], Block::Paragraph(p) if p.images[0].hidden));
+        assert!(matches!(&images[1], Block::Image { .. }));
+    }
+
     #[test]
     fn test_parse_drawing_images_includes_picture_filled_shapes() {
         let drawing_xml = r#"<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing"

@@ -356,7 +356,17 @@ impl PptxParser {
 
         // Stable: blocks at one position (the paragraphs a placeholder inherits) keep their order.
         placed.sort_by_key(|(at, _)| *at);
-        Ok(placed.into_iter().map(|(_, block)| block).collect())
+        let hidden = crate::drawing::hidden_objects(xml);
+        Ok(placed
+            .into_iter()
+            .map(|(at, block)| {
+                if hidden.iter().any(|&(start, end)| start < at && at <= end) {
+                    block.into_hidden()
+                } else {
+                    block
+                }
+            })
+            .collect())
     }
 
     /// Parse images from slide XML.

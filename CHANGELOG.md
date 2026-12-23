@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **DOCX: bold, italic, strikethrough and hidden set by a paragraph's style and a character style both are off**
+  (toggle properties, ECMA-376 17.7.3): emphasis in an italic quotation is upright. They were on.
 - **DOCX: the formatting a paragraph or a run had before a tracked change is not its formatting.** What
   `w:pPrChange` and `w:rPrChange` keep was read over the current properties: text once bold was bold.
 - **`.doc`: text shown in a paragraph of a hidden style is read.** Such a run reverses what its style says
@@ -49,6 +51,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `.doc` files, which was dropped, is marked too, and is found where a style hides it.
 - **Breaking: `render_section_to_string` takes `follows`**, whether another section was written before this one. It was
   taken from the section's number, which is wrong once the first sheet or slide is left out.
+- **Shapes and pictures that are not displayed are left out** of what is rendered, marked and counted like hidden text:
+  `hidden` on the properties of a DrawingML object, or of the group it is in, in DOCX, XLSX and PPTX. They were written,
+  and drawn on a rendered slide.
 - **A paragraph in a heading style is a heading in Markdown when it is numbered or bulleted too**: `## 1.2 Scope`, the
   number before the text as the document shows it. It was a list item, and its heading was lost. A bullet is not
   written. A paragraph whose text reads as a list item or as running text stays an item.

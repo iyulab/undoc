@@ -853,7 +853,7 @@ impl<'a> Painter<'a> {
 
     fn children(&mut self, group: Node, parent: Transform, placeholders: bool) {
         for node in group.children().filter(|n| n.is_element()) {
-            if !placeholders && is_placeholder(node) {
+            if (!placeholders && is_placeholder(node)) || is_hidden(node) {
                 continue;
             }
             match node.tag_name().name() {
@@ -2451,6 +2451,13 @@ fn decode_image(bytes: &[u8]) -> Option<Pixmap> {
         return Pixmap::from_vec(rgba, IntSize::from_wh(w, h)?);
     }
     None
+}
+
+fn is_hidden(object: Node) -> bool {
+    object
+        .children()
+        .filter_map(|properties| child(properties, P, "cNvPr"))
+        .any(|p| matches!(p.attribute("hidden"), Some("1" | "true" | "on")))
 }
 
 fn is_placeholder(node: Node) -> bool {

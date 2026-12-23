@@ -1,4 +1,4 @@
-//! What a document holds but does not show: hidden text, hidden sheets, hidden slides.
+//! What a document holds but does not show: hidden text, shapes, sheets and slides.
 //!
 //! The model keeps it, marked ([`TextStyle::hidden`], [`InlineImage::hidden`],
 //! [`Section::visibility`]); the renderers leave it out unless
@@ -38,9 +38,9 @@ impl Visibility {
 pub struct HiddenContent {
     /// Hidden sheets or slides. What they hold is not counted again below.
     pub sections: usize,
-    /// Characters of hidden text in the sections that are shown.
+    /// Characters of hidden text, that of hidden shapes included, in the sections that are shown.
     pub characters: usize,
-    /// Pictures standing in hidden text, in the sections that are shown.
+    /// Hidden pictures, and those standing in hidden text, in the sections that are shown.
     pub images: usize,
 }
 
@@ -225,6 +225,41 @@ impl Section {
         {
             part.iter_mut().for_each(&mut *visit);
         }
+    }
+}
+
+impl Block {
+    /// The block as part of an object that is not displayed: its text and pictures marked hidden.
+    #[cfg(any(feature = "xlsx", feature = "pptx"))]
+    pub(crate) fn into_hidden(mut self) -> Block {
+        let hide = &mut |para: &mut Paragraph| {
+            para.runs.iter_mut().for_each(|run| run.style.hidden = true);
+            para.images.iter_mut().for_each(|image| image.hidden = true);
+        };
+        match &mut self {
+            Block::Paragraph(para) => hide(para),
+            Block::Table(table) => visit_table_mut(table, hide),
+            Block::Note { content, .. } => content.iter_mut().for_each(hide),
+            Block::PageBreak | Block::SectionBreak => {}
+            // A picture is marked where it stands in a paragraph.
+            Block::Image {
+                resource_id,
+                alt_text,
+                width,
+                height,
+            } => {
+                let mut para = Paragraph::new();
+                para.images.push(super::InlineImage {
+                    resource_id: std::mem::take(resource_id),
+                    alt_text: alt_text.take(),
+                    width: *width,
+                    height: *height,
+                    hidden: true,
+                });
+                return Block::Paragraph(para);
+            }
+        }
+        self
     }
 }
 

@@ -621,6 +621,7 @@ impl DocxParser {
         let mut in_text = false; // Track w:t elements (regular text)
         let mut in_instr_text = false; // Track w:instrText elements (field codes to skip)
         let mut in_drawing = false; // Track w:drawing elements for images
+        let mut drawing_hidden = false; // The drawing is not displayed (`wp:docPr hidden`)
         let mut in_pict = false; // Track w:pict/w:object elements for VML images
                                  // The tracked changes open around the text being read, innermost last. Text moved away is
                                  // a deletion where it was, and text moved here an insertion where it is.
@@ -699,6 +700,7 @@ impl DocxParser {
                     }
                     "w:drawing" => {
                         in_drawing = true;
+                        drawing_hidden = false;
                         current_image_alt = None;
                     }
                     "w:pict" | "w:object" => in_pict = true,
@@ -706,12 +708,13 @@ impl DocxParser {
                     // holding a hyperlink, an `a:blip` holding the extension list that names
                     // an SVG original or an effects layer. Read them like the empty forms.
                     "wp:docPr" if in_drawing => {
+                        drawing_hidden = crate::drawing::is_hidden(e);
                         if let Some(alt) = drawing_description(e) {
                             current_image_alt = Some(alt);
                         }
                     }
                     "a:blip" if in_drawing => {
-                        let hidden = current_style.hidden;
+                        let hidden = current_style.hidden || drawing_hidden;
                         para.images
                             .extend(blip_image(e, &current_image_alt, hidden));
                     }
@@ -862,13 +865,14 @@ impl DocxParser {
                     }
                     // Image handling: wp:docPr contains alt text
                     "wp:docPr" if in_drawing => {
+                        drawing_hidden = crate::drawing::is_hidden(e);
                         if let Some(alt) = drawing_description(e) {
                             current_image_alt = Some(alt);
                         }
                     }
                     // Image handling: a:blip contains the image reference
                     "a:blip" if in_drawing => {
-                        let hidden = current_style.hidden;
+                        let hidden = current_style.hidden || drawing_hidden;
                         para.images
                             .extend(blip_image(e, &current_image_alt, hidden));
                     }
@@ -1226,6 +1230,7 @@ impl DocxParser {
                         }
                         _ if txbx_content_depth == 0 && mc_fallback_depth == 0 => {
                             run_hidden.start(name.as_ref());
+                            run_hidden.property(&self.styles, e);
                         }
                         "w:p" if txbx_content_depth > 0 && !in_txbx_para => {
                             in_txbx_para = true;
@@ -1929,11 +1934,21 @@ fn extend_code_listings(blocks: &mut [Block], body_face: Option<&str>) {
 /// Apply the character style a run names (`w:rStyle`) to its style: the style's run
 /// properties, inheritance resolved, as the base the run's own properties then override —
 /// `w:rStyle` is the first child of `w:rPr`. A code character style also marks the run as code.
+///
+/// Bold, italic, strikethrough and hidden are toggle properties (ECMA-376 Part 1, 17.7.3): set
+/// by the paragraph's style and the character style both, they are off -- emphasis stands out
+/// from an italic quotation by being upright.
 fn apply_character_style(styles: &StyleMap, id: &str, style: &mut TextStyle) {
     let Some(resolved) = styles.get_resolved(id) else {
         return;
     };
-    apply_run_props(&resolved.run_props, style);
+    let by_paragraph = style.clone();
+    let props = &resolved.run_props;
+    apply_run_props(props, style);
+    style.bold = by_paragraph.bold ^ props.bold.unwrap_or(false);
+    style.italic = by_paragraph.italic ^ props.italic.unwrap_or(false);
+    style.strikethrough = by_paragraph.strikethrough ^ props.strike.unwrap_or(false);
+    style.hidden = by_paragraph.hidden ^ props.hidden.unwrap_or(false);
     let mut chain = Some(id.to_string());
     let mut depth = 0;
     while let (Some(current), true) = (chain, depth <= 10) {
@@ -2019,6 +2034,8 @@ struct HiddenRun {
     run: bool,
     in_ppr: bool,
     in_rpr: bool,
+    /// Inside a drawing that is not displayed.
+    drawing: bool,
     /// Inside the formatting a tracked change replaced.
     replaced_depth: u32,
 }
@@ -2032,12 +2049,13 @@ impl HiddenRun {
             run: by_default,
             in_ppr: false,
             in_rpr: false,
+            drawing: false,
             replaced_depth: 0,
         }
     }
 
     fn is_hidden(&self) -> bool {
-        self.run
+        self.run || self.drawing
     }
 
     fn start(&mut self, name: &str) {
@@ -2065,12 +2083,13 @@ impl HiddenRun {
                     .and_then(|id| styles.get_resolved(&id))
                     .and_then(|style| style.run_props.hidden)
                 {
-                    self.run = hidden;
+                    self.run = self.paragraph ^ hidden;
                 }
             }
             "w:vanish" if self.in_rpr && !self.in_ppr => {
                 self.run = get_bool_attr(e, "w:val").unwrap_or(true);
             }
+            "wp:docPr" => self.drawing = crate::drawing::is_hidden(e),
             _ => {}
         }
     }
@@ -2083,6 +2102,7 @@ impl HiddenRun {
             _ if self.replaced_depth > 0 => {}
             "w:pPr" => self.in_ppr = false,
             "w:rPr" => self.in_rpr = false,
+            "w:drawing" => self.drawing = false,
             _ => {}
         }
     }

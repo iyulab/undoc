@@ -371,6 +371,24 @@ fn a_streamed_section_renders_as_the_same_section_of_the_document() {
 }
 
 fn pptx(slides: &[(&str, &str)]) -> Vec<u8> {
+    let shapes: Vec<String> = slides.iter().map(|(_, text)| shape("", text)).collect();
+    let slides: Vec<(&str, &str)> = slides
+        .iter()
+        .zip(&shapes)
+        .map(|((show, _), shape)| (*show, shape.as_str()))
+        .collect();
+    pptx_of(&slides)
+}
+
+/// A shape of a slide with `text`, and `properties` on what names it.
+fn shape(properties: &str, text: &str) -> String {
+    format!(
+        r#"<p:sp><p:nvSpPr><p:cNvPr id="3" name="Body" {properties}/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:txBody><a:bodyPr/><a:p><a:r><a:t>{text}</a:t></a:r></a:p></p:txBody></p:sp>"#
+    )
+}
+
+/// A deck of slides, each with its attributes and what its shape tree holds.
+fn pptx_of(slides: &[(&str, &str)]) -> Vec<u8> {
     let p = "http://schemas.openxmlformats.org/presentationml/2006/main";
     let a = "http://schemas.openxmlformats.org/drawingml/2006/main";
     let ids: String = (1..=slides.len())
@@ -405,15 +423,110 @@ fn pptx(slides: &[(&str, &str)]) -> Vec<u8> {
             ),
         ),
     ];
-    for (path, (show, text)) in full.iter().zip(slides) {
+    for (path, (show, tree)) in full.iter().zip(slides) {
         parts.push((
             path,
             format!(
-                r#"<?xml version="1.0"?><p:sld xmlns:a="{a}" xmlns:p="{p}" {show}><p:cSld><p:spTree><p:sp><p:nvSpPr><p:cNvPr id="3" name="Body"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:txBody><a:bodyPr/><a:p><a:r><a:t>{text}</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>"#
+                r#"<?xml version="1.0"?><p:sld xmlns:a="{a}" xmlns:p="{p}" {show}><p:cSld><p:spTree>{tree}</p:spTree></p:cSld></p:sld>"#
             ),
         ));
     }
     package(&parts)
+}
+
+#[test]
+fn shapes_that_are_not_displayed_are_left_out() {
+    let cell = |text: &str| {
+        format!(
+            "<a:tc><a:txBody><a:bodyPr/><a:p><a:r><a:t>{text}</a:t></a:r></a:p></a:txBody></a:tc>"
+        )
+    };
+    let table = format!(
+        r#"<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="7" name="T" hidden="1"/></p:nvGraphicFramePr><a:graphic><a:graphicData><a:tbl><a:tr>{}{}</a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame>"#,
+        cell("celled"),
+        cell("in")
+    );
+    let tree = [
+        shape("", "before"),
+        shape(r#"hidden="1""#, "veiled"),
+        shape(r#"hidden="0""#, "between"),
+        format!(
+            r#"<p:grpSp><p:nvGrpSpPr><p:cNvPr id="9" name="G" hidden="true"/></p:nvGrpSpPr>{}</p:grpSp>"#,
+            shape("", "grouped")
+        ),
+        table,
+        shape("", "after"),
+    ]
+    .concat();
+    let doc = parse_bytes(&pptx_of(&[("", &tree)])).unwrap();
+    assert_eq!(md(&doc), "## Slide 1\n\nbefore\n\nbetween\n\nafter");
+    assert_eq!(characters(&doc), "veiledgroupedcelledin".len());
+    let all = md_all(&doc);
+    for text in ["veiled", "grouped", "celled"] {
+        assert!(all.contains(text), "{all}");
+    }
+}
+
+#[test]
+fn a_drawing_that_is_not_displayed_is_left_out() {
+    let drawing = |hidden: &str, inside: &str| {
+        format!(
+            r#"<w:r><w:drawing><wp:anchor xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><wp:docPr id="1" name="D" {hidden}/>{inside}</wp:anchor></w:drawing></w:r>"#
+        )
+    };
+    let text_box = |text: &str| format!("<w:txbxContent>{}</w:txbxContent>", para(&run(text)));
+    let picture = |id: &str| {
+        format!(
+            r#"<a:blip xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" r:embed="{id}"/>"#
+        )
+    };
+    let doc = docx(&para(
+        &[
+            run("text"),
+            drawing(r#"hidden="1""#, &text_box("veiled")),
+            drawing("", &text_box("boxed")),
+            drawing(r#"hidden="1""#, &picture("veiled1")),
+            drawing("", &picture("shown1")),
+        ]
+        .concat(),
+    ));
+    let shown = md(&doc);
+    assert!(
+        shown.contains("text") && shown.contains("boxed") && shown.contains("shown1"),
+        "{shown}"
+    );
+    assert!(!shown.contains("veiled"), "{shown}");
+    assert_eq!(doc.hidden_content().images, 1);
+    assert_eq!(characters(&doc), "veiled".len());
+}
+
+/// Hidden, like bold and italic, is a toggle property: set by both styles, it is off.
+#[test]
+fn a_style_within_a_style_turns_a_toggle_back() {
+    let styled = |text: &str, more: &str| {
+        format!(
+            r#"<w:r><w:rPr><w:rStyle w:val="Veiled"/>{more}</w:rPr><w:t xml:space="preserve">{text}</w:t></w:r>"#
+        )
+    };
+    let paragraph = |style: &str, content: &str| {
+        format!(r#"<w:p><w:pPr><w:pStyle w:val="{style}"/></w:pPr>{content}</w:p>"#)
+    };
+    let body = [
+        paragraph("Normal", &(run("one ") + &styled("veiled", ""))),
+        // What the text sets itself is not toggled.
+        paragraph(
+            "Secret",
+            &(run("veiled ") + &styled("two", "") + &styled("veiled", "<w:vanish/>")),
+        ),
+    ]
+    .concat();
+    assert_eq!(md(&docx(&body)), "one \n\ntwo");
+    let in_a_cell = format!("<w:tbl><w:tr><w:tc>{body}</w:tc></w:tr></w:tbl>");
+    let shown = md(&docx(&in_a_cell));
+    assert!(
+        shown.contains("two") && !shown.contains("veiled"),
+        "{shown}"
+    );
 }
 
 #[test]

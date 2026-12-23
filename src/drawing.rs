@@ -141,6 +141,51 @@ pub(crate) fn background_picture(xml: &str) -> Option<String> {
     }
 }
 
+/// Whether a drawing object is not displayed: `hidden` on its non-visual properties
+/// (`docPr`/`cNvPr`; ECMA-376 Part 1, 19.3.1.12, 20.4.2.5).
+pub(crate) fn is_hidden(properties: &BytesStart<'_>) -> bool {
+    attr(properties, "hidden").is_some_and(|v| matches!(v.trim(), "1" | "true" | "on"))
+}
+
+/// The objects of a slide or a sheet's drawing that are not displayed, as the ranges of `xml`
+/// they stand in, start excluded and end included. What a hidden group holds is hidden with it.
+#[cfg(any(feature = "xlsx", feature = "pptx"))]
+pub(crate) fn hidden_objects(xml: &str) -> Vec<(u64, u64)> {
+    let mut found = Vec::new();
+    let mut reader = crate::decode::reader_for(xml);
+    let mut buf = Vec::new();
+    // The objects being read: where each starts, and whether it is hidden.
+    let mut open: Vec<(u64, bool)> = Vec::new();
+    let is_object = |name: &str| {
+        matches!(
+            name,
+            "sp" | "pic" | "cxnSp" | "graphicFrame" | "grpSp" | "spTree"
+        )
+    };
+    loop {
+        match reader.read_event_into(&mut buf) {
+            Ok(Event::Start(e)) if is_object(e.name().local_name().as_ref()) => {
+                open.push((reader.buffer_position(), false));
+            }
+            Ok(Event::Start(e)) | Ok(Event::Empty(e))
+                if e.name().local_name().as_ref() == "cNvPr" && is_hidden(&e) =>
+            {
+                if let Some((_, hidden)) = open.last_mut() {
+                    *hidden = true;
+                }
+            }
+            Ok(Event::End(e)) if is_object(e.name().local_name().as_ref()) => {
+                if let Some((start, true)) = open.pop() {
+                    found.push((start, reader.buffer_position()));
+                }
+            }
+            Ok(Event::Eof) | Err(_) => return found,
+            _ => {}
+        }
+        buf.clear();
+    }
+}
+
 /// An attribute's value by local name, with entities resolved.
 fn attr(e: &BytesStart<'_>, local: &str) -> Option<String> {
     e.attributes()
