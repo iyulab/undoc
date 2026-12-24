@@ -6,8 +6,8 @@ use crate::container::OoxmlContainer;
 use crate::decode::{normalize_line_endings, resolve_general_ref};
 use crate::error::{Error, Result};
 use crate::model::{
-    Block, Cell, CellAlignment, Document, InlineImage, Metadata, Paragraph, Resource, ResourceRole,
-    Section, Table, TextRun, Visibility,
+    Block, Cell, Document, InlineImage, Metadata, Paragraph, Resource, ResourceRole, Section,
+    Table, TextRun, Visibility,
 };
 use crate::sheet::{MergeRange, SheetTableBuilder};
 use std::collections::HashMap;
@@ -29,7 +29,6 @@ struct SheetInfo {
 
 struct BuildSheetCellContext<'a> {
     hyperlink_map: &'a HashMap<String, String>,
-    comment_map: &'a HashMap<String, String>,
     is_header: bool,
 }
 
@@ -399,7 +398,7 @@ impl XlsxParser {
     /// When a cell matches, all its TextRuns get the hyperlink URL set.
     ///
     /// `comment_map` maps uppercase cell references (e.g. "A1") to comment text.
-    /// When a cell matches, the comment is appended as an italic TextRun.
+    /// A comment goes to its cell, and one on a cell the sheet does not write gets that cell.
     fn parse_sheet(
         &self,
         xml: &str,
@@ -408,7 +407,14 @@ impl XlsxParser {
         rich_value_images: &HashMap<u32, String>,
     ) -> Result<Table> {
         // First pass: parse merge cells
-        let mut sheet = SheetTableBuilder::new(Self::parse_merge_cells(xml));
+        let comments = comment_map
+            .iter()
+            .filter_map(|(at, text)| {
+                let (col, row) = Self::parse_cell_ref(at)?;
+                Some(((row, col), text.clone()))
+            })
+            .collect();
+        let mut sheet = SheetTableBuilder::new(Self::parse_merge_cells(xml), comments);
         let mut reader = crate::decode::reader_for(xml);
         // IMPORTANT: Don't trim text - preserve whitespace from xml:space="preserve" elements
         // Excel cell values may contain significant leading/trailing spaces
@@ -485,7 +491,6 @@ impl XlsxParser {
                                 current_cell_ref.as_deref(),
                                 BuildSheetCellContext {
                                     hyperlink_map,
-                                    comment_map,
                                     is_header: sheet.in_first_row(),
                                 },
                             )?;
@@ -534,7 +539,6 @@ impl XlsxParser {
                             current_cell_ref.as_deref(),
                             BuildSheetCellContext {
                                 hyperlink_map,
-                                comment_map,
                                 is_header: sheet.in_first_row(),
                             },
                         )?;
@@ -615,27 +619,13 @@ impl XlsxParser {
             text_run.hyperlink = Some(url);
         }
 
-        let mut runs = vec![text_run];
-
-        if let Some(comment_text) = current_cell_ref.and_then(|r| context.comment_map.get(r)) {
-            let mut comment_run = TextRun::plain(format!(" [Comment: {}]", comment_text));
-            comment_run.style.italic = true;
-            runs.push(comment_run);
-        }
-
         Ok(Cell {
             content: vec![Paragraph {
-                runs,
+                runs: vec![text_run],
                 ..Default::default()
             }],
-            nested_tables: Vec::new(),
-            col_span: 1,
-            row_span: 1,
-            alignment: CellAlignment::Left,
-            vertical_alignment: Default::default(),
             is_header: context.is_header,
-            background: None,
-            background_image: None,
+            ..Cell::new()
         })
     }
 

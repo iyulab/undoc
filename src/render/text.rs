@@ -131,7 +131,7 @@ fn render_paragraph_text(para: &Paragraph, options: &RenderOptions) -> String {
 /// Flatten cell text onto one line: any line break (LF, CRLF, or a bare CR
 /// that would split the table row) becomes a single space.
 fn cell_single_line_text(cell: &crate::model::Cell) -> String {
-    cell.plain_text()
+    cell.text_with_comment()
         .replace("\r\n", "\n")
         .replace(['\n', '\r'], " ")
 }
@@ -252,7 +252,7 @@ mod tests {
         table.add_row(Row {
             cells: vec![Cell::with_text("line one\rline two")],
             is_header: false,
-            height: None,
+            ..Default::default()
         });
 
         let text = render_table_text(&table);
@@ -330,7 +330,7 @@ mod tests {
         table.add_row(Row {
             cells: vec![Cell::with_text("1"), Cell::with_text("2")],
             is_header: false,
-            height: None,
+            ..Default::default()
         });
 
         let text = render_table_text(&table);
@@ -367,12 +367,12 @@ mod tests {
         table.add_row(Row {
             cells: vec![Cell::with_text("홍길동"), Cell::with_text("100")],
             is_header: false,
-            height: None,
+            ..Default::default()
         });
         table.add_row(Row {
             cells: vec![Cell::with_text("Kim"), Cell::with_text("200")],
             is_header: false,
-            height: None,
+            ..Default::default()
         });
 
         let text = render_table_text(&table);

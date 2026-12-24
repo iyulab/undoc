@@ -262,7 +262,7 @@ impl StreamingWriter {
                     Block::Table(t) => {
                         for row in &t.rows {
                             for cell in &row.cells {
-                                let text = cell.plain_text();
+                                let text = cell.text_with_comment();
                                 if !text.is_empty() {
                                     writeln!(txt, "{}", text)?;
                                 }

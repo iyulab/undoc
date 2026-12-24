@@ -1208,7 +1208,25 @@ fn render_cell_content(
 ) -> String {
     let mut parts = Vec::new();
 
-    for para in &cell.content {
+    // A comment follows the cell's text in italics.
+    let commented;
+    let content = match &cell.comment {
+        Some(comment) => {
+            let mut content = cell.content.clone();
+            if content.is_empty() {
+                content.push(Paragraph::new());
+            }
+            content[0].runs.push(TextRun::styled(
+                crate::model::comment_as_shown(comment),
+                crate::model::TextStyle::italic(),
+            ));
+            commented = content;
+            &commented
+        }
+        None => &cell.content,
+    };
+
+    for para in content {
         // Merge adjacent runs with same style (like render_paragraph does)
         let merged_para = para.with_merged_runs();
         let mut para_text = String::new();
@@ -1363,7 +1381,7 @@ fn render_callout_blockquote(
         return None;
     }
     let cell = &row.cells[0];
-    if cell.content.is_empty() {
+    if cell.content.is_empty() || cell.comment.is_some() {
         return None;
     }
     let all_bold = cell.content.iter().all(|p| {
@@ -1521,7 +1539,7 @@ fn render_table_html(table: &Table) -> String {
             if cell.row_span > 1 {
                 attrs.push_str(&format!(" rowspan=\"{}\"", cell.row_span));
             }
-            let text = escape_html(&cell.plain_text());
+            let text = escape_html(&cell.text_with_comment());
             html.push_str(&format!("    <{}{}>{}</{}>\n", tag, attrs, text, tag));
         }
         html.push_str("  </tr>\n");
@@ -1969,7 +1987,7 @@ mod tests {
         table.add_row(Row {
             cells: vec![Cell::with_text("1"), Cell::with_text("2")],
             is_header: false,
-            height: None,
+            ..Default::default()
         });
 
         let options = RenderOptions::default();
@@ -1995,7 +2013,7 @@ mod tests {
         table.add_row(Row {
             cells: vec![cell],
             is_header: false,
-            height: None,
+            ..Default::default()
         });
         let md = render_table(&table, &RenderOptions::default(), &empty_resource_map());
         assert!(md.contains("| Hel**lo** 32, *s* |"), "{md}");
@@ -2110,7 +2128,7 @@ mod tests {
                 Cell::with_text("right-text"),
             ],
             is_header: false,
-            height: None,
+            ..Default::default()
         };
         data_row.cells[1].content[0].alignment = TextAlignment::Center;
         data_row.cells[2].content[0].alignment = TextAlignment::Right;
@@ -2134,7 +2152,7 @@ mod tests {
         table.add_row(Row {
             cells: vec![cell],
             is_header: false,
-            height: None,
+            ..Default::default()
         });
 
         let options = RenderOptions::default().with_callout_blockquote(true);
@@ -2155,7 +2173,7 @@ mod tests {
         table.add_row(Row {
             cells: vec![cell],
             is_header: false,
-            height: None,
+            ..Default::default()
         });
 
         let md = render_table(&table, &RenderOptions::default(), &empty_resource_map());
@@ -2174,7 +2192,7 @@ mod tests {
                 Cell::with_text("a\r\nb"),
             ],
             is_header: false,
-            height: None,
+            ..Default::default()
         });
 
         let md = render_table(&table, &RenderOptions::default(), &empty_resource_map());
@@ -2520,12 +2538,13 @@ mod tests {
             is_header: false,
             background: None,
             background_image: None,
+            comment: None,
         };
 
         table.add_row(Row {
             cells: vec![cell],
             is_header: false,
-            height: None,
+            ..Default::default()
         });
 
         let options = RenderOptions::default();
@@ -2563,12 +2582,13 @@ mod tests {
             is_header: false,
             background: None,
             background_image: None,
+            comment: None,
         };
 
         table.add_row(Row {
             cells: vec![cell],
             is_header: false,
-            height: None,
+            ..Default::default()
         });
 
         let options = RenderOptions::default();
@@ -2604,12 +2624,13 @@ mod tests {
             is_header: false,
             background: None,
             background_image: None,
+            comment: None,
         };
 
         table.add_row(Row {
             cells: vec![cell],
             is_header: false,
-            height: None,
+            ..Default::default()
         });
 
         let options = RenderOptions::default();
@@ -2658,6 +2679,7 @@ mod tests {
             is_header: false,
             background: None,
             background_image: None,
+            comment: None,
         };
 
         let cell2 = Cell {
@@ -2670,12 +2692,13 @@ mod tests {
             is_header: false,
             background: None,
             background_image: None,
+            comment: None,
         };
 
         table.add_row(Row {
             cells: vec![cell1, cell2],
             is_header: false,
-            height: None,
+            ..Default::default()
         });
 
         let options = RenderOptions::default();
@@ -2821,9 +2844,10 @@ mod tests {
                 is_header: false,
                 background: None,
                 background_image: None,
+                comment: None,
             }],
             is_header: false,
-            height: None,
+            ..Default::default()
         });
 
         let options = RenderOptions::new().with_preserve_breaks(true);
@@ -3010,9 +3034,10 @@ mod tests {
                 is_header: false,
                 background: None,
                 background_image: None,
+                comment: None,
             }],
             is_header: false,
-            height: None,
+            ..Default::default()
         });
 
         let options = RenderOptions::new().with_table_fallback(crate::render::TableFallback::Html);
@@ -3047,6 +3072,7 @@ mod tests {
             is_header: false,
             background: None,
             background_image: None,
+            comment: None,
         };
 
         let center_cell = Cell {
@@ -3059,6 +3085,7 @@ mod tests {
             is_header: false,
             background: None,
             background_image: None,
+            comment: None,
         };
 
         let right_cell = Cell {
@@ -3071,12 +3098,13 @@ mod tests {
             is_header: false,
             background: None,
             background_image: None,
+            comment: None,
         };
 
         table.add_row(Row {
             cells: vec![left_cell, center_cell, right_cell],
             is_header: false,
-            height: None,
+            ..Default::default()
         });
 
         let options = RenderOptions::default();
@@ -3184,6 +3212,7 @@ mod tests {
                     is_header: false,
                     background: None,
                     background_image: None,
+                    comment: None,
                 },
                 Cell {
                     content: vec![Paragraph::with_text("B")],
@@ -3195,10 +3224,11 @@ mod tests {
                     is_header: false,
                     background: None,
                     background_image: None,
+                    comment: None,
                 },
             ],
             is_header: false,
-            height: None,
+            ..Default::default()
         });
         // Row 1: [C] (A's continuation is absent from cells, C is at col 1)
         table.add_row(Row {
@@ -3212,9 +3242,10 @@ mod tests {
                 is_header: false,
                 background: None,
                 background_image: None,
+                comment: None,
             }],
             is_header: false,
-            height: None,
+            ..Default::default()
         });
 
         let options = RenderOptions::new().with_table_fallback(crate::render::TableFallback::Html);

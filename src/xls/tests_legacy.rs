@@ -249,13 +249,9 @@ fn an_old_style_comment_is_joined_across_its_note_records() {
     let Some(Block::Table(table)) = doc.sections[0].content.first() else {
         panic!()
     };
-    let runs = |r: usize, c: usize| table.rows[r].cells[c].content[0].runs.clone();
-    assert_eq!(
-        runs(0, 0)[1].text,
-        " [Comment: split across\nthree records]"
-    );
-    assert!(runs(0, 0)[1].style.italic);
-    assert_eq!(runs(1, 1)[1].text, " [Comment: on an empty cell]");
+    let comment = |r: usize, c: usize| table.rows[r].cells[c].comment.as_deref();
+    assert_eq!(comment(0, 0), Some("split across\nthree records"));
+    assert_eq!(comment(1, 1), Some("on an empty cell"));
 }
 
 #[cfg(feature = "codepages")]
@@ -413,9 +409,13 @@ fn an_excel_4_worksheet_reads_from_its_bare_stream() {
         [
             vec!["Year", "Amount"],
             vec!["2024-01-01", "7"],
-            vec!["from a formula", "#ERROR:#DIV/0! [Comment: note]"],
+            vec!["from a formula", "#ERROR:#DIV/0!"],
         ]
     );
+    let Some(Block::Table(table)) = doc.sections[0].content.first() else {
+        panic!()
+    };
+    assert_eq!(table.rows[2].cells[1].comment.as_deref(), Some("note"));
 }
 
 /// Before BIFF5 there are no built-in formats: index 14 is whatever the file's fifteenth

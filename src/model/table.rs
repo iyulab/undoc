@@ -63,6 +63,12 @@ pub struct Cell {
     /// text stays its text and the image is only referenced from here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background_image: Option<String>,
+
+    /// The comment attached to a worksheet cell. It is about the cell, not in it: the cell's
+    /// text ([`Cell::plain_text`], CSV) is without it, and Markdown and text output write it
+    /// after that text ([`Cell::text_with_comment`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comment: Option<String>,
 }
 
 fn default_span() -> u32 {
@@ -121,9 +127,18 @@ impl Cell {
             .join("\n")
     }
 
-    /// Check if this cell is empty.
+    /// The plain text, followed by the cell's comment as ` [Comment: ...]` when it has one.
+    pub fn text_with_comment(&self) -> String {
+        let mut text = self.plain_text();
+        if let Some(comment) = &self.comment {
+            text.push_str(&comment_as_shown(comment));
+        }
+        text
+    }
+
+    /// Check if this cell is empty: it has no content and no comment.
     pub fn is_empty(&self) -> bool {
-        self.content.is_empty() || self.content.iter().all(|p| p.is_empty())
+        self.comment.is_none() && self.content.iter().all(|p| p.is_empty())
     }
 
     /// Check if this cell spans multiple columns.
@@ -142,6 +157,11 @@ impl Cell {
     }
 }
 
+/// A cell's comment as it is written after the cell's text.
+pub(crate) fn comment_as_shown(comment: &str) -> String {
+    format!(" [Comment: {comment}]")
+}
+
 /// A row in a table.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Row {
@@ -156,6 +176,12 @@ pub struct Row {
     /// Row height in twips (optional)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub height: Option<u32>,
+
+    /// The row's number in its worksheet, counted from 1 as the sheet shows it. A worksheet's
+    /// empty rows are not table rows, so a row's index does not say it. Columns need no such
+    /// number: a worksheet's table starts at column A ([`Table::cell_columns`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sheet_row: Option<u32>,
 }
 
 impl Row {
@@ -169,7 +195,7 @@ impl Row {
         Self {
             cells,
             is_header: true,
-            height: None,
+            ..Self::default()
         }
     }
 
@@ -283,7 +309,7 @@ impl Table {
     pub fn plain_text(&self) -> String {
         let mut text = String::new();
         for row in &self.rows {
-            let cells: Vec<String> = row.cells.iter().map(|c| c.plain_text()).collect();
+            let cells: Vec<String> = row.cells.iter().map(|c| c.text_with_comment()).collect();
             text.push_str(&cells.join("\t"));
             text.push('\n');
         }
@@ -298,7 +324,7 @@ impl Table {
     /// twice. A field holding the delimiter, a quote or a line break is quoted, with quotes
     /// doubled; a cell's paragraphs are kept on their own lines inside it. A table nested in
     /// a cell is not part of the cell's text — it is a table of its own
-    /// ([`Cell::nested_tables`]).
+    /// ([`Cell::nested_tables`]) -- and neither is a cell's comment ([`Cell::comment`]).
     ///
     /// ```
     /// use undoc::model::{Cell, Row, Table};

@@ -1451,7 +1451,7 @@ impl DocxParser {
                             current_row = Some(Row {
                                 cells: Vec::new(),
                                 is_header: false,
-                                height: None,
+                                ..Default::default()
                             });
                             is_header_row = false;
                         }
@@ -1606,6 +1606,7 @@ impl DocxParser {
                                     is_header: is_header_row,
                                     background: None,
                                     background_image: None,
+                                    comment: None,
                                 };
                                 // Track as vMerge origin: row_idx = table.rows.len() (index
                                 // the current row will have once pushed in </w:tr> handler)

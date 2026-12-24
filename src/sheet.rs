@@ -6,6 +6,8 @@
 //! positions a merge covers, trim the empty edges, and keep row spans within the rows that are
 //! actually there. Each reader supplies cells; this does the rest.
 
+use std::collections::BTreeMap;
+
 use crate::model::{Cell, Row, Table};
 
 /// One merged range, in 0-based columns and 1-based sheet rows.
@@ -95,9 +97,10 @@ impl SheetMerges {
 pub(crate) struct SheetTableBuilder {
     table: Table,
     merges: SheetMerges,
-    /// Sheet row number of each table row, parallel to `table.rows` — a merge's `row_span`
-    /// counts sheet rows, and rows the worksheet omits are not table rows.
-    sheet_rows: Vec<Option<u32>>,
+    /// The comments not yet written, by `(1-based sheet row, 0-based column)`. One is taken out
+    /// when its cell is placed; one whose cell or row the worksheet does not write gets a cell of
+    /// its own on the way past.
+    comments: BTreeMap<(u32, u32), String>,
     /// The row being read, its sheet row number, and the next grid column not yet
     /// accounted for in it.
     row: Option<Row>,
@@ -106,11 +109,12 @@ pub(crate) struct SheetTableBuilder {
 }
 
 impl SheetTableBuilder {
-    pub fn new(merges: Vec<MergeRange>) -> Self {
+    /// `comments` are keyed by `(1-based sheet row, 0-based column)`.
+    pub fn new(merges: Vec<MergeRange>, comments: BTreeMap<(u32, u32), String>) -> Self {
         Self {
             table: Table::new(),
             merges: SheetMerges::new(merges),
-            sheet_rows: Vec::new(),
+            comments,
             row: None,
             sheet_row: None,
             next_col: 0,
@@ -125,20 +129,52 @@ impl SheetTableBuilder {
     /// Begin a row. `sheet_row` is its 1-based sheet row number, when the format states it.
     pub fn start_row(&mut self, sheet_row: Option<u32>) {
         self.end_row();
+        if let Some(sheet_row) = sheet_row {
+            self.write_comment_rows(sheet_row);
+        }
+        self.open_row(sheet_row);
+    }
+
+    fn open_row(&mut self, sheet_row: Option<u32>) {
         self.row = Some(Row {
-            cells: Vec::new(),
             is_header: self.in_first_row(),
-            height: None,
+            ..Row::new()
         });
         self.sheet_row = sheet_row;
         self.next_col = 0;
     }
 
+    /// Write the rows before `end` that only hold comments.
+    fn write_comment_rows(&mut self, end: u32) {
+        while let Some((&(row, _), _)) = self.comments.range(..(end, 0)).next() {
+            self.open_row(Some(row));
+            self.end_row();
+        }
+    }
+
+    /// Write the comments of the row being read that stand before `end` on cells of their own.
+    fn write_comment_cells(&mut self, end: u32) {
+        let Some(row) = self.sheet_row else {
+            return;
+        };
+        while let Some((&at, _)) = self.comments.range((row, 0)..(row, end)).next() {
+            let cell = Cell {
+                comment: self.comments.remove(&at),
+                is_header: self.in_first_row(),
+                ..Cell::new()
+            };
+            self.place_cell(cell, at.1, row);
+        }
+    }
+
     /// Finish the row being read, if any.
     pub fn end_row(&mut self) {
-        if let Some(row) = self.row.take() {
+        if self.row.is_some() {
+            self.write_comment_cells(u32::MAX);
+        }
+        if let Some(mut row) = self.row.take() {
+            row.sheet_row = self.sheet_row;
             self.table.add_row(row);
-            self.sheet_rows.push(self.sheet_row);
         }
     }
 
@@ -155,7 +191,6 @@ impl SheetTableBuilder {
     /// column. Gap reconstruction stays inside the current row, up to the highest column
     /// holding content or a merge. This is not whole-sheet densification.
     pub fn place(&mut self, mut cell: Cell, at: Option<(u32, u32)>) {
-        let is_header = self.in_first_row();
         let Some(row) = self.row.as_mut() else {
             return;
         };
@@ -165,6 +200,16 @@ impl SheetTableBuilder {
             return;
         };
         let sheet_row = *self.sheet_row.get_or_insert(ref_row);
+        self.write_comment_cells(col);
+        cell.comment = self.comments.remove(&(sheet_row, col));
+        self.place_cell(cell, col, sheet_row);
+    }
+
+    fn place_cell(&mut self, mut cell: Cell, col: u32, sheet_row: u32) {
+        let is_header = self.in_first_row();
+        let Some(row) = self.row.as_mut() else {
+            return;
+        };
 
         // A cell with no content that owns no merge adds nothing a reader sees, but filling
         // the row up to it does: one styled empty cell at `XFD` would cost 16 384 cells, in
@@ -206,15 +251,14 @@ impl SheetTableBuilder {
     /// The table, with its empty edges trimmed and its row spans clamped.
     pub fn finish(mut self) -> Table {
         self.end_row();
+        self.write_comment_rows(u32::MAX);
         let mut table = self.table;
-        let mut sheet_rows = self.sheet_rows;
 
         // Trim trailing rows where every cell is content-empty (no text, no value).
         // These arise from formatting-only rows, deleted-but-kept rows, and conditional
         // formatting applied to entire columns — all common causes of massive row inflation.
         while table.rows.last().is_some_and(|r| r.is_empty()) {
             table.rows.pop();
-            sheet_rows.pop();
         }
 
         // Trim trailing columns where every row has empty cells: keep up to the rightmost
@@ -238,7 +282,7 @@ impl SheetTableBuilder {
             }
         }
 
-        clamp_row_spans(&mut table, &sheet_rows);
+        clamp_row_spans(&mut table);
         table
     }
 }
@@ -249,7 +293,8 @@ impl SheetTableBuilder {
 /// writes — an empty row inside a merge may be omitted, and trailing empty rows are
 /// trimmed. A span left counting rows that are not there would push cells of later
 /// rows out from under their headings.
-fn clamp_row_spans(table: &mut Table, sheet_rows: &[Option<u32>]) {
+fn clamp_row_spans(table: &mut Table) {
+    let sheet_rows: Vec<Option<u32>> = table.rows.iter().map(|row| row.sheet_row).collect();
     for i in 0..table.rows.len() {
         let Some(top) = sheet_rows.get(i).copied().flatten() else {
             continue;
@@ -419,7 +464,7 @@ mod tests {
 
     #[test]
     fn an_empty_cell_far_right_does_not_fill_the_row() {
-        let mut builder = SheetTableBuilder::new(Vec::new());
+        let mut builder = SheetTableBuilder::new(Vec::new(), BTreeMap::new());
         builder.start_row(Some(1));
         builder.place(Cell::with_text("a"), Some((0, 1)));
         builder.place(Cell::new(), Some((16_383, 1)));
@@ -431,7 +476,7 @@ mod tests {
 
     #[test]
     fn an_empty_cell_between_contents_keeps_its_column() {
-        let mut builder = SheetTableBuilder::new(Vec::new());
+        let mut builder = SheetTableBuilder::new(Vec::new(), BTreeMap::new());
         builder.start_row(Some(1));
         builder.place(Cell::with_text("a"), Some((0, 1)));
         builder.place(Cell::new(), Some((2, 1)));
@@ -449,7 +494,7 @@ mod tests {
             top: 1,
             bottom: 1,
         };
-        let mut builder = SheetTableBuilder::new(vec![merge]);
+        let mut builder = SheetTableBuilder::new(vec![merge], BTreeMap::new());
         builder.start_row(Some(1));
         builder.place(Cell::with_text("a"), Some((0, 1)));
         builder.place(Cell::new(), Some((2, 1)));
@@ -457,5 +502,35 @@ mod tests {
         let table = builder.finish();
         let spans: Vec<u32> = table.rows[0].cells.iter().map(|c| c.col_span).collect();
         assert_eq!(spans, [1, 1, 2, 1]);
+    }
+
+    #[test]
+    fn a_comment_gets_the_cell_or_the_row_the_sheet_does_not_write() {
+        let comments = [(1, 0), (3, 0), (3, 1), (3, 3), (4, 1), (9, 2)];
+        let comments = comments.map(|(row, col)| ((row, col), format!("{row},{col}")));
+        let mut builder = SheetTableBuilder::new(Vec::new(), comments.into());
+        builder.start_row(Some(3));
+        builder.place(Cell::with_text("b"), Some((1, 3)));
+        builder.place(Cell::with_text("e"), Some((4, 3)));
+        builder.start_row(Some(6));
+        builder.place(Cell::with_text("f"), Some((0, 6)));
+        let table = builder.finish();
+        let rows: Vec<_> = table
+            .rows
+            .iter()
+            .map(|r| {
+                let cells: Vec<_> = r.cells.iter().map(|c| c.text_with_comment()).collect();
+                (r.sheet_row.unwrap(), cells.join("|"))
+            })
+            .collect();
+        let expected = [
+            (1, " [Comment: 1,0]"),
+            (3, " [Comment: 3,0]|b [Comment: 3,1]|| [Comment: 3,3]|e"),
+            (4, "| [Comment: 4,1]"),
+            (6, "f"),
+            (9, "|| [Comment: 9,2]"),
+        ];
+        assert_eq!(rows, expected.map(|(n, text)| (n, text.to_string())));
+        assert!(table.rows[0].is_header && !table.rows[1].is_header);
     }
 }

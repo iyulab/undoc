@@ -11,7 +11,7 @@ use crate::codepage;
 use crate::detect::FormatType;
 use crate::error::{Error, Result};
 use crate::model::{
-    Block, Cell, Document, Metadata, Paragraph, Resource, Section, TextRun, TextStyle, Visibility,
+    Block, Cell, Document, Metadata, Paragraph, Resource, Section, TextRun, Visibility,
 };
 use crate::sheet::{self, MergeRange, SheetTableBuilder};
 
@@ -679,29 +679,21 @@ fn read_sheet(stream: &[u8], offset: usize, globals: &Globals) -> Result<crate::
     for (at, text) in notes {
         comments.insert(at, globals.text(&text));
     }
+    let comments = comments
+        .into_iter()
+        .map(|((row, col), text)| ((row as u32 + 1, col as u32), normalize_breaks(&text)))
+        .collect();
 
-    // A comment on a cell with no value still belongs to that cell.
-    for &at in comments.keys() {
-        cells.entry(at).or_default();
-    }
-
-    let mut builder = SheetTableBuilder::new(merges);
+    let mut builder = SheetTableBuilder::new(merges, comments);
     let mut current_row = None;
     for ((row, col), text) in cells {
         if current_row != Some(row) {
             builder.start_row(Some(row as u32 + 1));
             current_row = Some(row);
         }
-        // Same shape as the .xlsx reader: the value's run carries the link, and a comment
-        // follows as an italic run.
+        // Same shape as the .xlsx reader: the value's run carries the link.
         let mut runs = vec![TextRun::plain(normalize_breaks(&text))];
         runs[0].hyperlink = links.get(&(row, col)).cloned();
-        if let Some(comment) = comments.get(&(row, col)) {
-            runs.push(TextRun::styled(
-                format!(" [Comment: {}]", normalize_breaks(comment)),
-                TextStyle::italic(),
-            ));
-        }
         let cell = Cell {
             content: vec![Paragraph {
                 runs,

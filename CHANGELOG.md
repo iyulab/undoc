@@ -5,6 +5,25 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **A worksheet's rows say their row number.** A table row read from `.xlsx` or `.xls` carries `sheet_row`, counted from
+  1 as the sheet shows it, in the model and the JSON. Empty rows of a sheet are not table rows, so a value's address
+  could not be told from its place in the table. Its column can: a sheet's table starts at column A.
+
+### Changed
+
+- **A cell's comment is apart from the cell's text**: `Cell::comment` in the model and `comment` in the JSON. It was an
+  italic run ` [Comment: ...]` after the value, which only its shape told from the value. Markdown and text output are
+  as before (`Cell::text_with_comment()`); `Cell::plain_text()` and a table's CSV now hold the value alone.
+
+### Fixed
+
+- **`.xlsx`: a comment on an empty cell is read** when the sheet does not write that cell or its row, as in `.xls`.
+- **`.xlsx`: a comment on a cell that shows a picture is read** when the file keeps `#VALUE!` as the cell's value.
+
 ## [0.33.0] - 2026-12-24
 
 ### Added

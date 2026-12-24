@@ -545,7 +545,10 @@ fn an_embedded_chart_does_not_end_its_sheet() {
         panic!()
     };
     assert_eq!(table.rows[0].cells[0].col_span, 2);
-    assert_eq!(table.rows[1].cells[0].plain_text(), "after [Comment: kept]");
+    assert_eq!(
+        table.rows[1].cells[0].text_with_comment(),
+        "after [Comment: kept]"
+    );
 }
 
 #[test]
@@ -592,7 +595,7 @@ fn hyperlinks_and_comments_attach_to_their_cells() {
                 C::Sst(0, 1, 1),
                 C::Link(0, 0, "https://example.com/"),
                 C::Comment(0, 1, 7, "A. Author:\ncheck this"),
-                C::Comment(1, 0, 8, "on an empty cell"),
+                C::Comment(4, 0, 8, "on an empty cell"),
             ],
         }],
         ..Default::default()
@@ -601,15 +604,19 @@ fn hyperlinks_and_comments_attach_to_their_cells() {
     let Some(Block::Table(table)) = doc.sections[0].content.first() else {
         panic!()
     };
-    let runs = |r: usize, c: usize| table.rows[r].cells[c].content[0].runs.clone();
+    let cells = |r: usize| &table.rows[r].cells;
     assert_eq!(
-        runs(0, 0)[0].hyperlink.as_deref(),
+        cells(0)[0].content[0].runs[0].hyperlink.as_deref(),
         Some("https://example.com/")
     );
-    let note = runs(0, 1);
-    assert_eq!(note[1].text, " [Comment: A. Author:\ncheck this]");
-    assert!(note[1].style.italic);
-    assert_eq!(runs(1, 0)[1].text, " [Comment: on an empty cell]");
+    assert_eq!(cells(0)[1].plain_text(), "Note me");
+    assert_eq!(
+        cells(0)[1].comment.as_deref(),
+        Some("A. Author:\ncheck this")
+    );
+    assert_eq!(cells(1)[0].comment.as_deref(), Some("on an empty cell"));
+    let numbers: Vec<_> = table.rows.iter().map(|r| r.sheet_row).collect();
+    assert_eq!(numbers, [Some(1), Some(5)]);
 }
 
 const PNG_A: &[u8] = b"\x89PNG\r\n\x1a\nfirst";

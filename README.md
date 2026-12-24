@@ -833,7 +833,7 @@ shows it, and the commands report it on standard error. `RenderOptions::with_inc
 | Hidden rows and columns | -- | **written**: filters and outlines hide them too | -- |
 | Hidden shapes and pictures | left out, counted in `.docx` (not charts); **written** in `.doc` | left out, counted in `.xlsx` (pictures; text in shapes is not read) | left out, counted in `.pptx`; **written** in `.ppt` |
 | Deleted text of tracked changes | left out unless `RevisionHandling` asks for it; not counted | -- | -- |
-| Comments | not read | **written**, after the text of their cell | not read |
+| Comments | not read | **written**, after the text of their cell; in the JSON a `comment` of the cell, apart from its text, and not in CSV | not read |
 | Speaker notes | -- | -- | **written** |
 
 Text that only looks hidden -- white on white, too small to read, covered by a picture -- is written like

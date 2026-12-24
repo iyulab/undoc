@@ -71,7 +71,7 @@ mod tests {
         Row {
             cells,
             is_header: false,
-            height: None,
+            ..Default::default()
         }
     }
 

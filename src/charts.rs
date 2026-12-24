@@ -54,7 +54,7 @@ impl ChartData {
             table.add_row(Row {
                 cells,
                 is_header: false,
-                height: None,
+                ..Default::default()
             });
         }
 

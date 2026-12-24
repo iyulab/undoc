@@ -25,7 +25,7 @@ fn row(cells: Vec<Cell>) -> Row {
     Row {
         cells,
         is_header: false,
-        height: None,
+        ..Default::default()
     }
 }
 
