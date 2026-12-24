@@ -16,6 +16,7 @@ use std::path::Path;
 
 use super::shared_strings::SharedStrings;
 use super::styles::Styles;
+use crate::cell_number::NumberKind;
 
 /// Sheet info from workbook.xml.
 #[derive(Debug, Clone)]
@@ -37,6 +38,8 @@ pub struct XlsxParser {
     container: OoxmlContainer,
     shared_strings: SharedStrings,
     styles: Styles,
+    /// The 1904 date system.
+    date1904: bool,
     sheets: Vec<SheetInfo>,
     relationships: HashMap<String, String>,
 }
@@ -73,12 +76,13 @@ impl XlsxParser {
         let relationships = Self::parse_workbook_rels(&container)?;
 
         // Parse workbook for sheet info
-        let sheets = Self::parse_workbook(&container)?;
+        let (sheets, date1904) = Self::parse_workbook(&container)?;
 
         Ok(Self {
             container,
             shared_strings,
             styles,
+            date1904,
             sheets,
             relationships,
         })
@@ -91,9 +95,10 @@ impl XlsxParser {
             .into_targets_by_id())
     }
 
-    /// Parse workbook.xml for sheet info.
-    fn parse_workbook(container: &OoxmlContainer) -> Result<Vec<SheetInfo>> {
+    /// Parse workbook.xml for sheet info, and whether its days are counted from 1904.
+    fn parse_workbook(container: &OoxmlContainer) -> Result<(Vec<SheetInfo>, bool)> {
         let mut sheets = Vec::new();
+        let mut date1904 = false;
         let xml = container.read_xml("xl/workbook.xml")?;
 
         let mut reader = crate::decode::reader_for(&xml);
@@ -116,7 +121,7 @@ impl XlsxParser {
                         // writer bound to the relationships namespace.
                         match attr.key.local_name().as_ref() {
                             "name" => {
-                                name = attr.value.to_string();
+                                name = crate::decode::attr_value(&attr);
                             }
                             "sheetId" => {
                                 sheet_id = attr.value.to_string();
@@ -145,6 +150,14 @@ impl XlsxParser {
                         });
                     }
                 }
+                Ok(quick_xml::events::Event::Empty(e)) | Ok(quick_xml::events::Event::Start(e))
+                    if e.name().local_name().as_ref() == "workbookPr" =>
+                {
+                    date1904 = e.attributes().flatten().any(|attr| {
+                        attr.key.as_ref() == "date1904"
+                            && matches!(attr.value.as_ref(), "1" | "true")
+                    });
+                }
                 Ok(quick_xml::events::Event::Eof) => break,
                 Err(e) => return Err(e.into()),
                 _ => {}
@@ -152,7 +165,7 @@ impl XlsxParser {
             buf.clear();
         }
 
-        Ok(sheets)
+        Ok((sheets, date1904))
     }
 
     /// Parse the workbook and return a Document model.
@@ -667,18 +680,16 @@ impl XlsxParser {
                 Ok(value.to_string())
             }
             _ => {
-                // Number or general - check for date format
-                if let Some(style_idx) = style_index {
-                    if let Some(num_fmt_id) = self.styles.get_num_fmt_id(style_idx) {
-                        if self.styles.is_date_format(num_fmt_id) {
-                            // Try to parse as date
-                            if let Ok(serial) = value.parse::<f64>() {
-                                if let Some(date_str) = Styles::serial_to_date(serial) {
-                                    return Ok(date_str);
-                                }
-                            }
-                        }
-                    }
+                // Number or general: the format says what the number is.
+                let kind = style_index
+                    .map(|i| self.styles.number_kind(i))
+                    .unwrap_or(NumberKind::Number);
+                let written = value
+                    .parse::<f64>()
+                    .ok()
+                    .and_then(|number| kind.write(number, self.date1904));
+                if let Some(written) = written {
+                    return Ok(written);
                 }
                 Ok(value.to_string())
             }
@@ -1624,6 +1635,7 @@ mod tests {
             container,
             shared_strings: SharedStrings::default(),
             styles: Styles::default(),
+            date1904: false,
             sheets: Vec::new(),
             relationships: HashMap::new(),
         }
@@ -1969,36 +1981,6 @@ mod tests {
         ] {
             assert_eq!(XlsxParser::parse_cell_ref(reference), None, "{reference}");
         }
-    }
-
-    #[test]
-    fn test_date_formatting() {
-        // Test that styles are correctly parsed and dates are formatted
-        use crate::xlsx::styles::Styles;
-
-        // Test parsing styles.xml content
-        let styles_xml = r#"<?xml version="1.0"?>
-            <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-                <numFmts count="1">
-                    <numFmt numFmtId="177" formatCode="mmmm\ d\,\ yyyy"/>
-                </numFmts>
-                <cellXfs count="2">
-                    <xf numFmtId="0"/>
-                    <xf numFmtId="177"/>
-                </cellXfs>
-            </styleSheet>"#;
-
-        let styles = Styles::parse(styles_xml);
-
-        // Style index 1 should have numFmtId 177 (date format)
-        assert_eq!(styles.get_num_fmt_id(1), Some(177));
-        assert!(styles.is_date_format(177));
-
-        // Test date conversion
-        assert_eq!(
-            Styles::serial_to_date(44197.0),
-            Some("2021-01-01".to_string())
-        );
     }
 
     #[test]

@@ -7,13 +7,14 @@ use std::sync::Arc;
 
 use super::pictures::{self, DrawingGroup};
 use super::records::{self as rec, rk_value, Cursor, Record, Records};
+use crate::cell_number::NumberKind;
 use crate::codepage;
 use crate::detect::FormatType;
 use crate::error::{Error, Result};
 use crate::model::{
     Block, Cell, Document, Metadata, Paragraph, Resource, Section, TextRun, Visibility,
 };
-use crate::sheet::{self, MergeRange, SheetTableBuilder};
+use crate::sheet::{MergeRange, SheetTableBuilder};
 
 /// The BIFF generation a stream is written in. Each one changed the record layouts the reader
 /// relies on: BIFF2 heads its cells with attribute bytes rather than an XF index, BIFF3–BIFF4
@@ -106,33 +107,29 @@ enum Fmt {
 }
 
 impl Globals {
-    fn is_date(&self, fmt: Fmt) -> bool {
+    fn kind(&self, fmt: Fmt) -> NumberKind {
         let ifmt = match fmt {
             Fmt::Format(ifmt) => ifmt,
             Fmt::Xf(xf) => match self.xf_formats.get(xf as usize) {
                 Some(&ifmt) => ifmt,
-                None => return false,
+                None => return NumberKind::Number,
             },
         };
         // Built-in format numbers exist from BIFF5 on; before that every format a workbook
         // uses is written out in it, and the index is only its position.
-        (self.biff >= Biff::V5 && sheet::is_builtin_date_format(ifmt as u32))
-            || self
-                .formats
-                .get(&ifmt)
-                .is_some_and(|code| sheet::is_date_format_code(code))
+        match self.formats.get(&ifmt) {
+            Some(code) => NumberKind::of_code(code),
+            None if self.biff >= Biff::V5 => NumberKind::of_builtin(ifmt as u32),
+            None => NumberKind::Number,
+        }
     }
 
-    /// A number as the cell shows it: a date for a date-formatted cell, otherwise the
-    /// shortest decimal that reads back as the same value.
+    /// A number as what its cell's format says it is, otherwise the shortest decimal that
+    /// reads back as the same value.
     fn number(&self, value: f64, fmt: Fmt) -> String {
-        if self.is_date(fmt) {
-            let serial = if self.date1904 { value + 1462.0 } else { value };
-            if let Some(date) = sheet::serial_to_date(serial) {
-                return date;
-            }
-        }
-        format!("{value}")
+        self.kind(fmt)
+            .write(value, self.date1904)
+            .unwrap_or_else(|| format!("{value}"))
     }
 
     fn text(&self, bytes: &[u8]) -> String {

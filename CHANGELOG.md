@@ -18,9 +18,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A cell's comment is apart from the cell's text**: `Cell::comment` in the model and `comment` in the JSON. It was an
   italic run ` [Comment: ...]` after the value, which only its shape told from the value. Markdown and text output are
   as before (`Cell::text_with_comment()`); `Cell::plain_text()` and a table's CSV now hold the value alone.
+- **A percentage in a worksheet keeps its unit**: a cell formatted `0%` that holds 0.25 is `25%`, where it was `0.25`.
+  No digit is rounded away: 0.2534 is `25.34%`. `.xlsx` and `.xls`.
 
 ### Fixed
 
+- **A time in a worksheet is written as a time.** A cell whose format shows only a time (`h:mm`, `mm:ss`, `h:mm AM/PM`)
+  came out as the fraction of a day it is stored as, `0.7048611111111112` for `16:55`. It is written on the 24-hour
+  clock, with seconds when the format shows them or they are not zero, and an elapsed time (`[h]:mm`) with all its
+  hours: `26:30`. `.xlsx` and `.xls`.
+- **`.xlsx`: dates of a workbook that counts its days from 1904** were four years and a day early.
+- **A format with a word in quotes is not taken for a date.** In `.xlsx`, `0 "days"` made a date of the number.
+- **`.xlsx`: a sheet name with `&`, `<` or `>` in it** was read with the XML entity (`Q&amp;A`).
 - **`.xlsx`: a comment on an empty cell is read** when the sheet does not write that cell or its row, as in `.xls`.
 - **`.xlsx`: a comment on a cell that shows a picture is read** when the file keeps `#VALUE!` as the cell's value.
 

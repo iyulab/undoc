@@ -1,0 +1,373 @@
+//! What a worksheet's number format says a stored number is — shared by the spreadsheet readers.
+//!
+//! A workbook stores a date, a time and a percentage as plain numbers; only the cell's number
+//! format (ECMA-376 Part 1, 18.8.30 and 18.8.31) tells them from any other. A number is written
+//! here as what it is, in one form whatever the format's order and separators: a date as
+//! `2026-03-01`, a time of day on the 24-hour clock as `16:55`, an elapsed time as `26:30`, a
+//! percentage as `25%`. Everything else is left as stored.
+
+/// What a number format shows a number as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NumberKind {
+    /// A plain number, or text.
+    Number,
+    /// A date, with or without a time.
+    Date,
+    /// A time of day. `decimals` is how many digits of a second's fraction it shows.
+    Time {
+        seconds: bool,
+        decimals: u32,
+    },
+    /// An amount of time, which may be more than a day (`[h]:mm`).
+    Elapsed {
+        seconds: bool,
+        decimals: u32,
+    },
+    Percent,
+}
+
+impl NumberKind {
+    /// The kind of a built-in format, which a workbook need not write out. 27–36 and 50–58 are
+    /// the ones of East Asian versions; which of those are dates and which times depends on the
+    /// language, but a number of a day or more is a date in all of them.
+    pub(crate) fn of_builtin(id: u32) -> Self {
+        match id {
+            9 | 10 => Self::Percent,
+            14..=17 | 22 | 27..=31 | 34..=36 | 50..=58 => Self::Date,
+            18 | 20 | 32 => Self::Time {
+                seconds: false,
+                decimals: 0,
+            },
+            19 | 21 | 33 | 45 => Self::Time {
+                seconds: true,
+                decimals: 0,
+            },
+            46 => Self::Elapsed {
+                seconds: true,
+                decimals: 0,
+            },
+            47 => Self::Time {
+                seconds: true,
+                decimals: 1,
+            },
+            _ => Self::Number,
+        }
+    }
+
+    /// The kind of a format code, by its first section -- the one for positive numbers.
+    ///
+    /// Only the letters that stand for a part of the number count: not those in quotes, behind a
+    /// `\`, `_` or `*`, or in brackets, which hold a color, a condition or a language -- except
+    /// for an elapsed `[h]`, `[mm]` or `[ss]`.
+    pub(crate) fn of_code(code: &str) -> Self {
+        let (mut date, mut month, mut hour, mut second) = (false, false, false, false);
+        let (mut elapsed, mut percent, mut digits) = (false, false, false);
+        let mut decimals = 0;
+        // Whether the last part read was seconds, and whether a point followed them.
+        let (mut after_seconds, mut in_fraction) = (false, false);
+        let mut chars = code.chars();
+        while let Some(c) = chars.next() {
+            if in_fraction && c == '0' {
+                decimals += 1;
+                continue;
+            }
+            in_fraction = after_seconds && c == '.';
+            after_seconds = false;
+            match c {
+                ';' => break,
+                '"' => while chars.next().is_some_and(|c| c != '"') {},
+                '\\' | '_' | '*' => {
+                    chars.next();
+                }
+                '[' => {
+                    let inside: String = chars.by_ref().take_while(|&c| c != ']').collect();
+                    let unit = inside.chars().next().map(|c| c.to_ascii_lowercase());
+                    let one_letter = inside.chars().all(|c| Some(c.to_ascii_lowercase()) == unit);
+                    if one_letter && matches!(unit, Some('h' | 'm' | 's')) {
+                        elapsed = true;
+                        second |= unit == Some('s');
+                        after_seconds = unit == Some('s');
+                    }
+                }
+                'y' | 'Y' | 'd' | 'D' => date = true,
+                'm' | 'M' => month = true,
+                'h' | 'H' => hour = true,
+                's' | 'S' => {
+                    second = true;
+                    after_seconds = true;
+                }
+                '%' => percent = true,
+                '0' | '#' | '?' => digits = true,
+                // `General` is a word, not parts.
+                'G' | 'g' if chars.as_str().to_ascii_lowercase().starts_with("eneral") => {
+                    chars.nth("eneral".len() - 1);
+                }
+                _ => {}
+            }
+        }
+        if elapsed {
+            Self::Elapsed {
+                seconds: second,
+                decimals,
+            }
+        } else if date {
+            Self::Date
+        } else if hour || second {
+            Self::Time {
+                seconds: second,
+                decimals,
+            }
+        } else if month && !digits {
+            // A month by itself: with no hours or seconds beside it, `m` is not minutes.
+            Self::Date
+        } else if percent {
+            Self::Percent
+        } else {
+            Self::Number
+        }
+    }
+
+    /// `value` as this kind writes it; `None` for a plain number, and for one the kind has no
+    /// form for (a negative date), which are written as stored. `date1904` is the date system
+    /// that counts days from 1904 instead of 1900.
+    pub(crate) fn write(self, value: f64, date1904: bool) -> Option<String> {
+        if !value.is_finite() {
+            return None;
+        }
+        match self {
+            Self::Number => None,
+            Self::Date => {
+                let serial = if date1904 { value + 1462.0 } else { value };
+                date(serial).or_else(|| {
+                    // Under a day: a time in a cell formatted for a date as well.
+                    (serial > 0.0 && serial < 1.0).then(|| time_of_day(serial, false, 0))
+                })
+            }
+            Self::Time { seconds, decimals } => {
+                (value >= 0.0).then(|| time_of_day(value, seconds, decimals))
+            }
+            Self::Elapsed { seconds, decimals } => {
+                let sign = if value < 0.0 { "-" } else { "" };
+                let ticks = ticks(value.abs(), decimals)?;
+                Some(format!("{sign}{}", clock(ticks, seconds, decimals)))
+            }
+            Self::Percent => Some(percent(value)),
+        }
+    }
+}
+
+const SECONDS_PER_DAY: u64 = 86_400;
+
+/// The most digits of a second's fraction that are written: a stored day has no more to give.
+const MAX_DECIMALS: u32 = 3;
+
+/// `days` in units of the last digit written: seconds, or tenths, hundredths or thousandths.
+fn ticks(days: f64, decimals: u32) -> Option<u64> {
+    let ticks = days * SECONDS_PER_DAY as f64 * 10f64.powi(decimals.min(MAX_DECIMALS) as i32);
+    // Beyond this a day count is no amount of time, and its fraction is lost.
+    (ticks < 1e15).then(|| ticks.round() as u64)
+}
+
+fn time_of_day(days: f64, seconds: bool, decimals: u32) -> String {
+    let day = SECONDS_PER_DAY * 10u64.pow(decimals.min(MAX_DECIMALS));
+    clock(
+        ticks(days.fract(), decimals).unwrap_or_default() % day,
+        seconds,
+        decimals,
+    )
+}
+
+/// `ticks` as hours and minutes, with seconds when they are asked for or not zero.
+fn clock(ticks: u64, seconds: bool, decimals: u32) -> String {
+    let decimals = decimals.min(MAX_DECIMALS);
+    let unit = 10u64.pow(decimals);
+    let (total, fraction) = (ticks / unit, ticks % unit);
+    let (hour, minute, second) = (total / 3600, total % 3600 / 60, total % 60);
+    let mut out = format!("{hour:02}:{minute:02}");
+    if seconds || second > 0 || fraction > 0 {
+        out.push_str(&format!(":{second:02}"));
+        if decimals > 0 {
+            out.push_str(&format!(".{fraction:0width$}", width = decimals as usize));
+        }
+    }
+    out
+}
+
+/// `value` as a percentage, no digit of it lost: the decimal point moves, nothing is multiplied.
+fn percent(value: f64) -> String {
+    let scientific = format!("{value:e}");
+    let shifted = scientific
+        .split_once('e')
+        .and_then(|(digits, exponent)| Some((digits, exponent.parse::<i32>().ok()? + 2)))
+        .and_then(|(digits, exponent)| format!("{digits}e{exponent}").parse::<f64>().ok())
+        .unwrap_or(value * 100.0);
+    format!("{shifted}%")
+}
+
+/// A serial day number of the 1900 date system as an ISO 8601 date, with its time if it has one.
+fn date(serial: f64) -> Option<String> {
+    if serial < 1.0 {
+        return None;
+    }
+    let seconds = ticks(serial, 0)?;
+    let (day, time) = (seconds / SECONDS_PER_DAY, seconds % SECONDS_PER_DAY);
+    // Day 60 is 29 February 1900, which the date system has and the calendar has not.
+    let day = if day > 60 { day - 1 } else { day };
+    let (year, month, day) = days_to_ymd(day as i64)?;
+    let date = format!("{year:04}-{month:02}-{day:02}");
+    Some(if time > 0 {
+        format!("{date}T{}", clock(time, true, 0))
+    } else {
+        date
+    })
+}
+
+/// Convert days since December 31, 1899 to (year, month, day).
+fn days_to_ymd(days: i64) -> Option<(i32, u32, u32)> {
+    if days < 1 {
+        return None;
+    }
+
+    // Start from 1900-01-01, which is serial day 1
+    let mut year = 1900;
+    let mut remaining_days = days;
+
+    // Year loop
+    loop {
+        let days_in_year = if is_leap_year(year) { 366 } else { 365 };
+        if remaining_days <= days_in_year {
+            break;
+        }
+        remaining_days -= days_in_year;
+        year += 1;
+    }
+
+    // Month loop
+    let months_days = if is_leap_year(year) {
+        [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+    } else {
+        [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+    };
+
+    let mut month = 1u32;
+    for &days_in_month in &months_days {
+        if remaining_days <= days_in_month as i64 {
+            break;
+        }
+        remaining_days -= days_in_month as i64;
+        month += 1;
+    }
+
+    let day = remaining_days.max(1) as u32;
+
+    Some((year, month, day))
+}
+
+/// Check if a year is a leap year.
+fn is_leap_year(year: i32) -> bool {
+    (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn shown(code: &str, value: f64) -> Option<String> {
+        NumberKind::of_code(code).write(value, false)
+    }
+
+    #[test]
+    fn a_time_is_written_as_a_time() {
+        for (code, value, want) in [
+            ("h:mm", 0.7048611111111112, "16:55"),
+            ("hh:mm;@", 0.375, "09:00"),
+            ("h:mm:ss", 0.2638888888888889, "06:20:00"),
+            ("[$-409]h:mm AM/PM", 0.7048611111111112, "16:55"),
+            ("mm:ss", 0.0125, "00:18:00"),
+            ("mm:ss.00", 0.0009658564814814815, "00:01:23.45"),
+            ("h\"시\" mm\"분\"", 0.375, "09:00"),
+            // The day a time is on is not part of it, and a second just short of midnight is it.
+            ("h:mm", 45_000.5, "12:00"),
+            ("h:mm", 0.999999999, "00:00"),
+            // Seconds a format hides are still there.
+            ("h:mm", 0.5001157407407407, "12:00:10"),
+        ] {
+            assert_eq!(shown(code, value).as_deref(), Some(want), "{code} {value}");
+        }
+    }
+
+    #[test]
+    fn an_elapsed_time_may_be_over_a_day() {
+        assert_eq!(
+            shown("[h]:mm", 1.1041666666666667).as_deref(),
+            Some("26:30")
+        );
+        assert_eq!(shown("[hh]:mm:ss", 2.0).as_deref(), Some("48:00:00"));
+        assert_eq!(shown("[mm]:ss", 0.0625).as_deref(), Some("01:30:00"));
+        assert_eq!(shown("[h]:mm", -0.0625).as_deref(), Some("-01:30"));
+    }
+
+    #[test]
+    fn a_percentage_keeps_its_unit_and_its_digits() {
+        assert_eq!(shown("0%", 0.25).as_deref(), Some("25%"));
+        assert_eq!(shown("0.00%", 0.07).as_deref(), Some("7%"));
+        assert_eq!(shown("0%", 0.2534).as_deref(), Some("25.34%"));
+        assert_eq!(shown("0%", 0.0).as_deref(), Some("0%"));
+        assert_eq!(shown("0%", -1.5).as_deref(), Some("-150%"));
+    }
+
+    #[test]
+    fn a_date_is_written_as_a_date() {
+        for (code, value, want) in [
+            ("yyyy-mm-dd", 44197.0, "2021-01-01"),
+            ("mmmm\\ d\\,\\ yyyy", 45658.0, "2025-01-01"),
+            ("[$-409]mmmm\\ d\\,\\ yyyy;@", 1.0, "1900-01-01"),
+            ("d/m/yy", 59.0, "1900-02-28"),
+            ("yyyy-mm-dd", 61.0, "1900-03-01"),
+            ("mmm", 44197.0, "2021-01-01"),
+            ("yyyy-mm-dd hh:mm", 44197.5, "2021-01-01T12:00:00"),
+            // A second short of midnight by rounding is the next day, not 24 o'clock.
+            ("yyyy-mm-dd hh:mm", 44197.999999999, "2021-01-02"),
+            ("m/d/yy h:mm", 0.5, "12:00"),
+        ] {
+            assert_eq!(shown(code, value).as_deref(), Some(want), "{code} {value}");
+        }
+        assert_eq!(shown("yyyy-mm-dd", -1.0), None);
+        assert_eq!(
+            NumberKind::Date.write(0.0, true).as_deref(),
+            Some("1904-01-01")
+        );
+    }
+
+    #[test]
+    fn a_number_is_left_as_stored() {
+        for code in [
+            "General",
+            "0.00",
+            "#,##0",
+            "\"$\"#,##0.00",
+            "0 \"days\"",
+            "0\\d",
+            "#,##0_d",
+            "[Red]0.0",
+            "[>100]0;0",
+            "0.00E+00",
+            "@",
+            "",
+        ] {
+            assert_eq!(shown(code, 45_000.5), None, "{code}");
+        }
+    }
+
+    #[test]
+    fn built_in_formats_are_known_by_number() {
+        let shown = |id, value| NumberKind::of_builtin(id).write(value, false);
+        assert_eq!(shown(14, 44197.0).as_deref(), Some("2021-01-01"));
+        assert_eq!(shown(20, 0.375).as_deref(), Some("09:00"));
+        assert_eq!(shown(31, 44197.0).as_deref(), Some("2021-01-01"));
+        assert_eq!(shown(46, 1.5).as_deref(), Some("36:00:00"));
+        assert_eq!(shown(10, 0.5).as_deref(), Some("50%"));
+        assert_eq!(shown(0, 0.5), None);
+        assert_eq!(shown(2, 0.5), None);
+    }
+}
