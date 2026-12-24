@@ -2,7 +2,7 @@
 
 # Benchmarks
 
-Measured on **undoc 0.32.0** (the published package) on 2026-12-20. Scores come from each benchmark's own evaluator; nothing here is re-implemented.
+Measured on **undoc 0.33.0** (the published package) on 2026-12-24. opendataloader-bench is scored by its own evaluator, the second test by a script in this repository.
 
 The benchmarks on this page are also run during development, as regression checks, and no held-out set exists: read the scores as results on public test sets the library has been developed against.
 
@@ -25,7 +25,7 @@ Converted here from the same files and scored with the same evaluator (markitdow
 
 | Tool | Version | Overall | NID | TEDS | MHS | Difference |
 |---|---|---|---|---|---|---|
-| **undoc** | 0.32.0 | 0.992 | 0.991 | 0.970 | 0.996 | -- |
+| **undoc** | 0.33.0 | 0.992 | 0.991 | 0.970 | 0.996 | -- |
 | markitdown | 0.1.10 | 0.993 | 0.991 | 0.968 | 0.996 | -0.0002 (-0.0006 to +0.0004) |
 | pandoc | 3.9 | 0.992 | 0.990 | 0.975 | 0.996 | -0.0001 (-0.0010 to +0.0007) |
 
@@ -36,7 +36,7 @@ Reproduce (the corpus builder is [`benchmarks/build_odl_docx.py`](https://github
 ```bash
 # From a clone of this repository, with Python 3.13 or newer (what the evaluator declares)
 git clone https://github.com/opendataloader-project/opendataloader-bench && git -C opendataloader-bench checkout 7af1d8f4d0c09f51ea1a5c6ba5f66e993286d109
-pip install undoc==0.32.0 python-docx apted rapidfuzz beautifulsoup4 lxml
+pip install undoc==0.33.0 python-docx apted rapidfuzz beautifulsoup4 lxml
 python benchmarks/build_odl_docx.py opendataloader-bench odl-docx
 python benchmarks/build_odl_docx.py --convert odl-docx
 # the evaluator resolves relative directories against its own checkout, so pass absolute ones
@@ -44,4 +44,32 @@ python opendataloader-bench/src/evaluator.py --ground-truth-dir "$PWD/odl-docx/g
 # scores: odl-docx/prediction/undoc/evaluation.json, under metrics.score
 ```
 
-<!-- benchmark-data {"benchmarks": ["odl"], "compared": [["markitdown", "0.1.10"], ["pandoc", "3.9"]], "odl": {"mhs": 0.996, "nid": 0.991, "overall": 0.992, "teds": 0.97}, "version": "0.32.0"} -->
+## Word files people made
+
+The 92 readable `.docx` files of [Apache POI's test data](https://github.com/apache/poi) (Apache-2.0) that hold text: bug reports, forms and samples written in Word by other people, fuzzer files left out. The reference is read from each file's own XML by a script that shares no code with any tool. Text is the share of the body's words the output holds; tables, the share of non-empty cells whose text stands at their row and column; headings, F1 over the text of the paragraphs the file declares as headings.
+
+Read these with care. The files were collected because each is unusual in some way, so the scores say nothing about an average document, and few of them hold tables or headings. The scorer is ours, not a third party's. undoc is developed against these files: 0.32.0 scored 0.994 on tables and 0.835 on headings here, and the two defects behind that were found with this test and fixed in 0.33.0.
+
+| Tool | Version | Text (92 documents) | Tables (20 documents) | Headings (22 documents) |
+|---|---|---|---|---|
+| **undoc** | 0.33.0 | 0.989 | 1.000 | 0.978 |
+| markitdown | 0.1.10 | 0.982; +0.007 (-0.024 to +0.040) | 0.903; +0.097 (+0.011 to +0.217) | 0.766; +0.212 (+0.045 to +0.409) |
+| pandoc | 3.9 | 0.964; +0.025 (-0.014 to +0.070) | 1.000; +0.000 (+0.000 to +0.000) | 0.757; +0.221 (+0.080 to +0.402) |
+
+After each other tool's score: undoc's mean per-document lead over it, with its 95% bootstrap interval. The interval leaves out zero for tables against markitdown, headings against markitdown, headings against pandoc; elsewhere the test does not separate the tools.
+
+Of the 3 files that hold deleted or hidden text, it comes out in 0 with undoc, 1 with markitdown, 1 with pandoc.
+
+Reproduce (the scorer is [`benchmarks/score_docx_structure.py`](https://github.com/iyulab/undoc/blob/main/benchmarks/score_docx_structure.py)):
+
+```bash
+# From a clone of this repository
+git clone https://github.com/apache/poi && git -C poi checkout 31f805b7502e1a68e91f151622f063ff6dbcd457
+pip install undoc==0.33.0 markitdown[docx]==0.1.10 pypandoc_binary==1.17
+python benchmarks/score_docx_structure.py convert poi/test-data/document docx-structure undoc
+python benchmarks/score_docx_structure.py convert poi/test-data/document docx-structure markitdown
+python benchmarks/score_docx_structure.py convert poi/test-data/document docx-structure pandoc
+python benchmarks/score_docx_structure.py score poi/test-data/document docx-structure undoc markitdown pandoc
+```
+
+<!-- benchmark-data {"benchmarks": ["odl", "docx-structure"], "compared": [["markitdown", "0.1.10"], ["pandoc", "3.9"]], "odl": {"mhs": 0.996, "nid": 0.991, "overall": 0.992, "teds": 0.97}, "structure": {"headings": 0.978, "tables": 1.0, "text": 0.989}, "version": "0.33.0"} -->
