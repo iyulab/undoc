@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.33.0] - 2026-12-24
 
 ### Added
 
@@ -13,7 +13,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `linux-musl-arm64` and `win-arm64` -- the first is what a container on an Apple Silicon machine runs, where loading
   the library failed -- and each release has a command-line binary and a C-ABI library for them. The Linux (glibc)
   library asks for glibc 2.35, as the x64 one does.
-
 - **How much of a document is hidden**: `Document::hidden_content()` counts the hidden sheets or slides, the characters
   of hidden text and the pictures in it -- `undoc_hidden_content` in the C ABI, `GetHiddenContent()` in C#,
   `hidden_content` in Python, `hiddenContent()` in JavaScript, and a line of `undoc info`. The README has a table of

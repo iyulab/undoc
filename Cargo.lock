@@ -2327,7 +2327,7 @@ checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
 
 [[package]]
 name = "undoc"
-version = "0.32.0"
+version = "0.33.0"
 dependencies = [
  "cfb",
  "criterion",
@@ -2351,7 +2351,7 @@ dependencies = [
 
 [[package]]
 name = "undoc-cli"
-version = "0.32.0"
+version = "0.33.0"
 dependencies = [
  "clap",
  "colored",
@@ -2365,7 +2365,7 @@ dependencies = [
 
 [[package]]
 name = "undoc-wasm"
-version = "0.32.0"
+version = "0.33.0"
 dependencies = [
  "js-sys",
  "serde_json",
@@ -2409,9 +2409,9 @@ checksum = "81e544489bf3d8ef66c953931f56617f423cd4b5494be343d9b9d3dda037b9a3"
 
 [[package]]
 name = "unparser-shared"
-version = "0.13.0"
+version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a3f7633db2b74019cc44d209d30e46ec31f61eb708148820b564b446aa076f44"
+checksum = "bb8639288d18a4b119627ee3ab02211e5a67ea79e5d84aef320fd96942264766"
 dependencies = [
  "colored",
  "pulldown-cmark",
