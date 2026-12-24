@@ -223,7 +223,6 @@ impl PptxParser {
             let slide_full_rels = self
                 .container
                 .read_optional_relationships_for_part(&slide_path)?;
-            let inherited_phs = self.build_inherited_phs(&slide_path, &slide_full_rels)?;
             let inherited_bullets = self.build_inherited_bullets(&slide_path, &slide_full_rels)?;
             // The slide's notes are the part its notesSlide relationship names (ECMA-376
             // Part 1, 13.3.5) -- not the notes part numbered like the slide: notes parts are
@@ -262,7 +261,6 @@ impl PptxParser {
                     &xml,
                     &slide_rels,
                     &chart_parts,
-                    &inherited_phs,
                     &inherited_bullets,
                 )?;
                 for block in blocks {
@@ -313,7 +311,6 @@ impl PptxParser {
             xml,
             &HashMap::new(),
             &HashMap::new(),
-            &HashMap::new(),
             &InheritedBullets::default(),
         )
     }
@@ -324,7 +321,6 @@ impl PptxParser {
         xml: &str,
         rels: &HashMap<String, String>,
         chart_parts: &HashMap<String, String>,
-        inherited_phs: &HashMap<String, Vec<Paragraph>>,
         inherited_bullets: &InheritedBullets,
     ) -> Result<Vec<Block>> {
         // Each kind of content is read on its own, with the position in the slide's XML where
@@ -333,12 +329,9 @@ impl PptxParser {
         // its picture, a chart after the text that introduces it, as on the slide.
         let mut placed: Vec<(u64, Block)> = Vec::new();
 
-        for (at, para) in self.parse_text_content_excluding_tables_at(
-            xml,
-            rels,
-            inherited_phs,
-            inherited_bullets,
-        )? {
+        for (at, para) in
+            self.parse_text_content_excluding_tables_at(xml, rels, inherited_bullets)?
+        {
             placed.push((at, Block::Paragraph(para)));
         }
 
@@ -354,7 +347,6 @@ impl PptxParser {
         // Pictures (p:pic elements and picture-filled shapes).
         placed.extend(self.parse_images(xml, rels)?);
 
-        // Stable: blocks at one position (the paragraphs a placeholder inherits) keep their order.
         placed.sort_by_key(|(at, _)| *at);
         let hidden = crate::drawing::hidden_objects(xml);
         Ok(placed
@@ -838,22 +830,19 @@ impl PptxParser {
         self.parse_text_content_excluding_tables_with_rels(
             xml,
             &HashMap::new(),
-            &HashMap::new(),
             &InheritedBullets::default(),
         )
     }
 
     /// Parse text content excluding tables with relationship map for hyperlinks.
-    /// `inherited_phs` maps placeholder key → fallback paragraphs from layout/master.
     fn parse_text_content_excluding_tables_with_rels(
         &self,
         xml: &str,
         rels: &HashMap<String, String>,
-        inherited_phs: &HashMap<String, Vec<Paragraph>>,
         inherited_bullets: &InheritedBullets,
     ) -> Result<Vec<Paragraph>> {
         Ok(self
-            .parse_text_content_excluding_tables_at(xml, rels, inherited_phs, inherited_bullets)?
+            .parse_text_content_excluding_tables_at(xml, rels, inherited_bullets)?
             .into_iter()
             .map(|(_, paragraph)| paragraph)
             .collect())
@@ -865,7 +854,6 @@ impl PptxParser {
         &self,
         xml: &str,
         rels: &HashMap<String, String>,
-        inherited_phs: &HashMap<String, Vec<Paragraph>>,
         inherited_bullets: &InheritedBullets,
     ) -> Result<Vec<(u64, Paragraph)>> {
         let mut paragraphs: Vec<(u64, Paragraph)> = Vec::new();
@@ -881,11 +869,8 @@ impl PptxParser {
         let mut in_paragraph = false;
         let mut runs = RunReader::default();
         let mut current_heading: HeadingLevel = HeadingLevel::None;
-        // Placeholder inheritance tracking
-        let mut current_ph_key: Option<String> = None;
-        let mut shape_para_start: usize = 0; // paragraphs.len() when current shape started
-                                             // Picture bullets (`a:buBlip`): the image of the paragraph's own bullet, and the
-                                             // ones the shape's list style sets per level (`a:lstStyle/a:lvlNpPr`).
+        // Picture bullets (`a:buBlip`): the image of the paragraph's own bullet, and the
+        // ones the shape's list style sets per level (`a:lstStyle/a:lvlNpPr`).
         let mut in_ppr = false;
         let mut in_bu_blip = false;
         let mut in_lst_style = false;
@@ -918,10 +903,8 @@ impl PptxParser {
                         "sp" if !in_table => {
                             in_shape = true;
                             current_heading = HeadingLevel::None;
-                            current_ph_key = None;
                             current_ph_type = None;
                             current_ph_idx = None;
-                            shape_para_start = paragraphs.len();
                             shape_bullets.clear();
                             numbering = Numbering::default();
                         }
@@ -975,7 +958,6 @@ impl PptxParser {
                         "ph" if in_shape && !in_table => {
                             let placeholder = Placeholder::of(e);
                             current_heading = placeholder.heading();
-                            current_ph_key = Some(placeholder.key());
                             current_ph_type = placeholder.kind;
                             current_ph_idx = placeholder.idx;
                         }
@@ -1013,7 +995,6 @@ impl PptxParser {
                         "ph" if in_shape && !in_table => {
                             let placeholder = Placeholder::of(e);
                             current_heading = placeholder.heading();
-                            current_ph_key = Some(placeholder.key());
                             current_ph_type = placeholder.kind;
                             current_ph_idx = placeholder.idx;
                         }
@@ -1095,19 +1076,8 @@ impl PptxParser {
                             in_txbody = false;
                         }
                         "sp" if !in_table => {
-                            // If this shape had a placeholder but produced no text,
-                            // inherit from layout/master
-                            if paragraphs.len() == shape_para_start {
-                                if let Some(ref ph_key) = current_ph_key {
-                                    if let Some(fallback) = inherited_phs.get(ph_key) {
-                                        let at = reader.buffer_position();
-                                        paragraphs.extend(fallback.iter().map(|p| (at, p.clone())));
-                                    }
-                                }
-                            }
                             in_shape = false;
                             current_heading = HeadingLevel::None;
-                            current_ph_key = None;
                         }
                         _ => {}
                     }
@@ -1201,60 +1171,6 @@ impl PptxParser {
         Ok(paragraphs)
     }
 
-    /// Build a map of placeholder key → fallback paragraphs from layout and master XMLs.
-    /// Layout takes precedence over master; slide-defined text takes precedence over both.
-    ///
-    /// The layout, its relationships and the master are optional: an absent part is
-    /// skipped. One that is present and unreadable is an error, as for every other
-    /// optional part.
-    fn build_inherited_phs(
-        &self,
-        slide_path: &str,
-        slide_full_rels: &crate::container::Relationships,
-    ) -> Result<HashMap<String, Vec<Paragraph>>> {
-        const SLIDE_LAYOUT_TYPE: &str =
-            "http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout";
-        const SLIDE_MASTER_TYPE: &str =
-            "http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster";
-
-        let mut inherited: HashMap<String, Vec<Paragraph>> = HashMap::new();
-
-        // Try to find the layout from slide relationships
-        let layout_path = slide_full_rels
-            .get_by_type(SLIDE_LAYOUT_TYPE)
-            .first()
-            .map(|rel| OoxmlContainer::resolve_path(slide_path, &rel.target));
-
-        let Some(layout_path) = layout_path else {
-            return Ok(inherited);
-        };
-
-        // Parse master first (lower priority), then overlay layout
-        let layout_full_rels = self
-            .container
-            .read_optional_relationships_for_part(&layout_path)?;
-
-        if let Some(master_rel) = layout_full_rels.get_by_type(SLIDE_MASTER_TYPE).first() {
-            let master_path = OoxmlContainer::resolve_path(&layout_path, &master_rel.target);
-            if let Some(master_xml) = self.container.read_xml_optional(&master_path)? {
-                inherited = parse_placeholder_texts_from_xml(&master_xml)?;
-            }
-        }
-
-        if let Some(layout_xml) = self.container.read_xml_optional(&layout_path)? {
-            // Layout overrides master
-            for (key, paras) in parse_placeholder_texts_from_xml(&layout_xml)? {
-                inherited.insert(key, paras);
-            }
-        }
-
-        // Remove presentational placeholders — these are dynamic at display time
-        // and would inject noise (footer text, slide numbers, dates) into every slide.
-        inherited.retain(|k, _| !PRESENTATIONAL.contains(&k.as_str()));
-
-        Ok(inherited)
-    }
-
     /// The picture bullets the slide's placeholders inherit from its layout and master.
     fn build_inherited_bullets(
         &self,
@@ -1313,12 +1229,8 @@ impl PptxParser {
             return Ok(Vec::new());
         };
         let rels = slide_full_rels.into_targets_by_id();
-        let paragraphs = self.parse_text_content_excluding_tables_with_rels(
-            &xml,
-            &rels,
-            &HashMap::new(),
-            &bullets,
-        )?;
+        let paragraphs =
+            self.parse_text_content_excluding_tables_with_rels(&xml, &rels, &bullets)?;
         let mut paths: Vec<String> = Vec::new();
         for file in paragraphs
             .iter()
@@ -1459,118 +1371,6 @@ impl PptxParser {
     pub fn slide_count(&self) -> usize {
         self.slides.len()
     }
-}
-
-/// Parse placeholder texts from a layout or master XML.
-/// Returns ph_key → Vec<Paragraph> for non-empty placeholder shapes.
-/// ph_key = ph type (e.g. "title") if set, else "idx:<N>".
-fn parse_placeholder_texts_from_xml(xml: &str) -> Result<HashMap<String, Vec<Paragraph>>> {
-    let mut result: HashMap<String, Vec<Paragraph>> = HashMap::new();
-
-    let mut reader = crate::decode::reader_for(xml);
-    reader.config_mut().trim_text(false);
-    let mut buf = Vec::new();
-
-    // A layout's and master's text links nowhere a slide's reader resolves: their links
-    // are their own parts' relationships.
-    let no_links = HashMap::new();
-    let mut in_shape = false;
-    let mut in_table = false;
-    let mut table_depth = 0u32;
-    let mut in_txbody = false;
-    let mut in_paragraph = false;
-    let mut runs = RunReader::default();
-    let mut current_ph_key: Option<String> = None;
-    let mut current_heading = HeadingLevel::None;
-    let mut shape_paragraphs: Vec<Paragraph> = Vec::new();
-
-    loop {
-        match reader.read_event_into(&mut buf) {
-            Ok(quick_xml::events::Event::Start(ref e))
-                if in_paragraph && !in_table && runs.element(e, false, &no_links) => {}
-            Ok(quick_xml::events::Event::Start(ref e)) => match e.name().local_name().as_ref() {
-                "tbl" => {
-                    in_table = true;
-                    table_depth += 1;
-                }
-                "sp" if !in_table => {
-                    in_shape = true;
-                    current_ph_key = None;
-                    current_heading = HeadingLevel::None;
-                    shape_paragraphs.clear();
-                }
-                "txBody" if in_shape && !in_table => {
-                    in_txbody = true;
-                }
-                "p" if in_txbody && !in_table => {
-                    in_paragraph = true;
-                    runs.start_paragraph();
-                }
-                "ph" if in_shape && !in_table => {
-                    let placeholder = Placeholder::of(e);
-                    current_heading = placeholder.heading();
-                    current_ph_key = Some(placeholder.key());
-                }
-                _ => {}
-            },
-            Ok(quick_xml::events::Event::Empty(ref e))
-                if in_paragraph && !in_table && runs.element(e, true, &no_links) => {}
-            Ok(quick_xml::events::Event::Empty(ref e)) => {
-                if e.name().local_name().as_ref() == "ph" && in_shape && !in_table {
-                    let placeholder = Placeholder::of(e);
-                    current_heading = placeholder.heading();
-                    current_ph_key = Some(placeholder.key());
-                }
-            }
-            Ok(quick_xml::events::Event::Text(ref e)) if runs.in_text() && !in_table => {
-                runs.push_text(&crate::decode::decode_text_lossy(e));
-            }
-            Ok(quick_xml::events::Event::GeneralRef(ref e)) if runs.in_text() && !in_table => {
-                runs.push_text(&crate::decode::resolve_general_ref(e));
-            }
-            Ok(quick_xml::events::Event::End(ref e))
-                if in_paragraph && !in_table && runs.end(e) => {}
-            Ok(quick_xml::events::Event::End(ref e)) => match e.name().local_name().as_ref() {
-                "tbl" => {
-                    table_depth -= 1;
-                    if table_depth == 0 {
-                        in_table = false;
-                    }
-                }
-                "p" if !in_table => {
-                    let runs = runs.finish();
-                    if !runs.is_empty() {
-                        shape_paragraphs.push(Paragraph {
-                            runs,
-                            heading: current_heading,
-                            ..Default::default()
-                        });
-                    }
-                    in_paragraph = false;
-                }
-                "txBody" if !in_table => {
-                    in_txbody = false;
-                }
-                "sp" if !in_table => {
-                    // Only store non-empty shapes with a placeholder key
-                    if let Some(ph_key) = current_ph_key.take() {
-                        if !shape_paragraphs.is_empty() {
-                            result.insert(ph_key, shape_paragraphs.clone());
-                        }
-                    }
-                    in_shape = false;
-                    current_heading = HeadingLevel::None;
-                }
-                _ => {}
-            },
-            Ok(quick_xml::events::Event::Eof) => break,
-            Err(e) => return Err(e.into()),
-            _ => {}
-        }
-        buf.clear();
-    }
-
-    Ok(result)
 }
 
 /// A picture's description (`p:cNvPr descr`) — its alt text — if it has a non-blank one.
@@ -1926,15 +1726,6 @@ impl Placeholder {
             Some("title" | "ctrTitle") => HeadingLevel::H1,
             Some("subTitle") => HeadingLevel::H2,
             _ => HeadingLevel::None,
-        }
-    }
-
-    /// The key a layout's and master's text for this placeholder is kept under: its type, or
-    /// its index for one that has none.
-    fn key(&self) -> String {
-        match &self.kind {
-            Some(kind) => kind.clone(),
-            None => format!("idx:{}", self.idx.as_deref().unwrap_or("0")),
         }
     }
 }
@@ -3175,10 +2966,62 @@ mod tests {
         assert_eq!(paragraphs(&doc.sections[0])[0].plain_text(), "body");
     }
 
+    /// The text a layout or master holds in a placeholder is what PowerPoint prompts with while
+    /// someone edits the slide. A box left empty shows nothing on the slide.
+    #[test]
+    fn test_an_empty_placeholder_does_not_take_the_prompt_of_its_layout() {
+        let prompt = |part: &str| {
+            format!(
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<p:{part} xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree>{}{}</p:spTree></p:cSld></p:{part}>"#,
+                text_shape(
+                    r#"<p:ph type="title"/>"#,
+                    "Click to edit Master title style"
+                ),
+                text_shape(r#"<p:ph idx="1"/>"#, "Click to edit Master text styles"),
+            )
+        };
+        let rels = |kind: &str, target: &str| {
+            format!(
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/{kind}" Target="{target}"/>
+</Relationships>"#
+            )
+        };
+        let shapes = [
+            text_shape(r#"<p:ph type="title"/>"#, "Agenda"),
+            text_shape(r#"<p:ph idx="1"/>"#, ""),
+        ]
+        .concat();
+        let data = deck(
+            &[(
+                &slide(&shapes),
+                &rels("slideLayout", "../slideLayouts/slideLayout1.xml"),
+            )],
+            &[
+                (
+                    "ppt/slideLayouts/slideLayout1.xml",
+                    prompt("sldLayout").as_bytes(),
+                ),
+                (
+                    "ppt/slideLayouts/_rels/slideLayout1.xml.rels",
+                    rels("slideMaster", "../slideMasters/slideMaster1.xml").as_bytes(),
+                ),
+                (
+                    "ppt/slideMasters/slideMaster1.xml",
+                    prompt("sldMaster").as_bytes(),
+                ),
+            ],
+        );
+        let doc = PptxParser::from_bytes(data).unwrap().parse().unwrap();
+        assert_eq!(doc.plain_text().trim(), "Agenda");
+    }
+
     /// A layout's relationships part is optional, but one that is present and unreadable is
     /// damage, not absence -- the contract every other optional part in this crate keeps.
-    /// It used to be read as "no relationships", which silently dropped inherited
-    /// placeholders.
+    /// It used to be read as "no relationships", which silently dropped what the slide's
+    /// placeholders inherit.
     #[test]
     fn test_malformed_layout_relationships_are_reported() {
         let data = deck_with_layout(b"<Relationships>caf\xe9</Relationships>");

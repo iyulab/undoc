@@ -27,6 +27,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   came out as the fraction of a day it is stored as, `0.7048611111111112` for `16:55`. It is written on the 24-hour
   clock, with seconds when the format shows them or they are not zero, and an elapsed time (`[h]:mm`) with all its
   hours: `26:30`. `.xlsx` and `.xls`.
+- **`.pptx`: an empty placeholder is empty.** A box left empty on a slide was read as the text its layout or master
+  holds for it -- `Click to edit Master text styles` -- which PowerPoint only shows while the slide is edited. What a
+  placeholder inherits is its bullets, not text. Reported by DarkSorrow in #18.
 - **`.xlsx`: dates of a workbook that counts its days from 1904** were four years and a day early.
 - **A format with a word in quotes is not taken for a date.** In `.xlsx`, `0 "days"` made a date of the number.
 - **`.xlsx`: a sheet name with `&`, `<` or `>` in it** was read with the XML entity (`Q&amp;A`).
