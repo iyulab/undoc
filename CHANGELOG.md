@@ -5,6 +5,29 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.36.0] - 2026-12-25
+
+### Added
+
+- **A worksheet's cells say their column.** A cell read from `.xlsx` or `.xls` carries `sheet_column`, counted from 1
+  (column A), in the model and the JSON; with its row's `sheet_row` that is its address.
+- **A merged cell says the last row it covers**: `sheet_last_row`, by the number the sheet shows. Its `row_span` counts
+  the rows of the table, which leaves the empty rows of a sheet out.
+- **A cell that holds an error says so**: `Cell::is_error`, `is_error` in the JSON.
+
+### Changed
+
+- **An error in a worksheet is written as the sheet shows it**, `#REF!` and not `#ERROR:#REF!`. `.xlsx` and `.xls`.
+- **A number written as stored has the 15 digits a worksheet has.** 128.61369 is kept in a file as 128.61368999999999,
+  and was written so. A whole number is written as before, and `number` is the stored one. Numbers of a chart too.
+
+### Fixed
+
+- **Values under an empty merged cell stay in their columns.** Where the first row of a merge writes no cell for it, the
+  rows below lost its columns, and their values moved to the left.
+- **A cell written without its address stands after the last one written**, an empty one too. `.xlsx` files of some
+  writers leave the address out, and after an empty cell the values moved to the left.
+
 ## [0.35.0] - 2026-12-25
 
 ### Added

@@ -36,9 +36,11 @@ pub(crate) struct Unshown {
 enum Coverage {
     /// Not inside any merge.
     Free,
-    /// The top-left position of a merge: the cell that owns it, with `(col_span, row_span)`.
+    /// Where a merge gets the cell that owns it, with the merge's last column and row: its
+    /// top-left position, or its first column in a lower row when the rows above wrote no cell
+    /// for it.
     Origin(u32, u32),
-    /// Inside a merge but not its top-left — the model has no cell here.
+    /// Anywhere else inside a merge — the model has no cell here.
     Covered,
 }
 
@@ -50,8 +52,11 @@ enum Coverage {
 struct SheetMerges {
     /// Sorted by `top`.
     ranges: Vec<MergeRange>,
+    /// Whether each range has the cell that owns it.
+    owned: Vec<bool>,
     next: usize,
-    active: Vec<MergeRange>,
+    /// Indices into `ranges`.
+    active: Vec<usize>,
     row: u32,
 }
 
@@ -59,6 +64,7 @@ impl SheetMerges {
     fn new(mut ranges: Vec<MergeRange>) -> Self {
         ranges.sort_by_key(|r| r.top);
         Self {
+            owned: vec![false; ranges.len()],
             ranges,
             next: 0,
             active: Vec::new(),
@@ -76,13 +82,13 @@ impl SheetMerges {
             self.active.clear();
         }
         self.row = row;
-        self.active.retain(|r| r.bottom >= row);
+        self.active.retain(|&i| self.ranges[i].bottom >= row);
         while let Some(r) = self.ranges.get(self.next).copied() {
             if r.top > row {
                 break;
             }
             if r.bottom >= row {
-                self.active.push(r);
+                self.active.push(self.next);
             }
             self.next += 1;
         }
@@ -90,18 +96,32 @@ impl SheetMerges {
 
     /// Coverage of `(col, row)`.
     fn at(&mut self, col: u32, row: u32) -> Coverage {
-        self.seek(row);
-        match self
-            .active
-            .iter()
-            .find(|r| (r.left..=r.right).contains(&col))
-        {
+        match self.find(col, row) {
             None => Coverage::Free,
-            Some(r) if r.left == col && r.top == row => {
-                Coverage::Origin(r.right - r.left + 1, r.bottom - r.top + 1)
+            Some(i) if self.ranges[i].left == col && !self.owned[i] => {
+                Coverage::Origin(self.ranges[i].right, self.ranges[i].bottom)
             }
             Some(_) => Coverage::Covered,
         }
+    }
+
+    /// Whether `(col, row)` is the top-left position of the merge it is in, or in none.
+    fn shows_its_value(&mut self, col: u32, row: u32) -> bool {
+        self.find(col, row)
+            .is_none_or(|i| (self.ranges[i].left, self.ranges[i].top) == (col, row))
+    }
+
+    /// The merge at `(col, row)` has the cell that owns it.
+    fn set_owned(&mut self, col: u32, row: u32) {
+        if let Some(i) = self.find(col, row) {
+            self.owned[i] = true;
+        }
+    }
+
+    fn find(&mut self, col: u32, row: u32) -> Option<usize> {
+        self.seek(row);
+        let inside = |&i: &usize| (self.ranges[i].left..=self.ranges[i].right).contains(&col);
+        self.active.iter().copied().find(inside)
     }
 }
 
@@ -119,6 +139,9 @@ pub(crate) struct SheetTableBuilder {
     row: Option<Row>,
     sheet_row: Option<u32>,
     next_col: u32,
+    /// Where a cell without a position stands: the column after the last one the worksheet
+    /// writes, whether or not that one gave the row a cell, and the row after the last.
+    following: (u32, u32),
 }
 
 impl SheetTableBuilder {
@@ -136,6 +159,7 @@ impl SheetTableBuilder {
             row: None,
             sheet_row: None,
             next_col: 0,
+            following: (0, 1),
         }
     }
 
@@ -168,6 +192,7 @@ impl SheetTableBuilder {
         });
         self.sheet_row = sheet_row;
         self.next_col = 0;
+        self.following.0 = 0;
     }
 
     /// Write the rows before `end` that only hold comments.
@@ -196,6 +221,8 @@ impl SheetTableBuilder {
     /// Finish the row being read, if any.
     pub fn end_row(&mut self) {
         if self.row.is_some() {
+            let row = *self.sheet_row.get_or_insert(self.following.1);
+            self.following.1 = row.saturating_add(1);
             self.write_comment_cells(u32::MAX);
         }
         if let Some(mut row) = self.row.take() {
@@ -222,29 +249,27 @@ impl SheetTableBuilder {
     /// cell's column — skipping covered positions, giving an unwritten merge owner its spans
     /// — and a covered cell is dropped; its value is one Excel no longer shows.
     ///
-    /// `at` is `(0-based column, 1-based sheet row)`; a cell without a position takes the next
-    /// column. Gap reconstruction stays inside the current row, up to the highest column
+    /// `at` is `(0-based column, 1-based sheet row)`; a cell without a position stands
+    /// after the last one, a row without a number under the last one (ECMA-376 Part 1, 18.3.1.4
+    /// and 18.3.1.73). Gap reconstruction stays inside the current row, up to the highest column
     /// holding content or a merge. This is not whole-sheet densification.
     pub fn place(&mut self, mut cell: Cell, at: Option<(u32, u32)>) {
-        let Some(row) = self.row.as_mut() else {
+        if self.row.is_none() {
             return;
-        };
-        let Some((col, ref_row)) = at else {
-            self.next_col += cell.col_span.max(1);
-            row.cells.push(cell);
-            return;
-        };
+        }
+        let (col, ref_row) = at.unwrap_or(self.following);
+        self.following.0 = col.saturating_add(1);
         let sheet_row = *self.sheet_row.get_or_insert(ref_row);
         self.write_comment_cells(col);
         cell.comment = self.comments.remove(&(sheet_row, col));
         self.place_cell(cell, col, sheet_row);
     }
 
-    fn place_cell(&mut self, mut cell: Cell, col: u32, sheet_row: u32) {
+    fn place_cell(&mut self, cell: Cell, col: u32, sheet_row: u32) {
         let is_header = self.in_first_row();
-        let Some(row) = self.row.as_mut() else {
+        if self.row.is_none() {
             return;
-        };
+        }
 
         // A cell with no content that owns no merge adds nothing a reader sees, but filling
         // the row up to it does: one styled empty cell at `XFD` would cost 16 384 cells, in
@@ -256,30 +281,41 @@ impl SheetTableBuilder {
         }
 
         for gap in self.next_col..col {
-            match self.merges.at(gap, sheet_row) {
-                Coverage::Covered => {}
-                Coverage::Free => row.cells.push(Cell {
-                    is_header,
-                    ..Cell::new()
-                }),
-                Coverage::Origin(col_span, row_span) => row.cells.push(Cell {
-                    col_span,
-                    row_span,
-                    is_header,
-                    ..Cell::new()
-                }),
-            }
+            let empty = Cell {
+                is_header,
+                ..Cell::new()
+            };
+            self.push_cell(empty, gap, sheet_row);
         }
         self.next_col = self.next_col.max(col + 1);
 
-        match self.merges.at(col, sheet_row) {
-            Coverage::Covered => {}
-            Coverage::Free => row.cells.push(cell),
-            Coverage::Origin(col_span, row_span) => {
-                cell.col_span = col_span;
-                cell.row_span = row_span;
-                row.cells.push(cell);
+        // A merge shows the value of its top-left position only.
+        let cell = if self.merges.shows_its_value(col, sheet_row) {
+            cell
+        } else {
+            Cell {
+                is_header,
+                ..Cell::new()
             }
+        };
+        self.push_cell(cell, col, sheet_row);
+    }
+
+    /// Add `cell` at its position to the row, unless a merge covers the position.
+    fn push_cell(&mut self, mut cell: Cell, col: u32, sheet_row: u32) {
+        match self.merges.at(col, sheet_row) {
+            Coverage::Covered => return,
+            Coverage::Free => {}
+            Coverage::Origin(right, bottom) => {
+                self.merges.set_owned(col, sheet_row);
+                cell.col_span = right - col + 1;
+                cell.row_span = bottom - sheet_row + 1;
+                cell.sheet_last_row = (bottom > sheet_row).then_some(bottom);
+            }
+        }
+        cell.sheet_column = Some(col + 1);
+        if let Some(row) = self.row.as_mut() {
+            row.cells.push(cell);
         }
     }
 
@@ -402,6 +438,78 @@ mod tests {
         let table = builder.finish();
         let spans: Vec<u32> = table.rows[0].cells.iter().map(|c| c.col_span).collect();
         assert_eq!(spans, [1, 1, 2, 1]);
+    }
+
+    /// Each row as its sheet row, then `address column + text`, with `*n` after the owner of a
+    /// merge down to row `n`.
+    fn addressed(table: &Table) -> Vec<String> {
+        let cell = |c: &Cell| {
+            let end = c.sheet_last_row.map(|n| format!("*{n}"));
+            let column = c.sheet_column.unwrap();
+            format!(" {column}{}{}", c.plain_text(), end.unwrap_or_default())
+        };
+        let row = |r: &Row| r.cells.iter().map(cell).collect::<String>();
+        let rows = table.rows.iter();
+        rows.map(|r| format!("{}:{}", r.sheet_row.unwrap(), row(r)))
+            .collect()
+    }
+
+    fn merged_down(left: u32, right: u32, top: u32, bottom: u32) -> MergeRange {
+        MergeRange {
+            left,
+            top,
+            right,
+            bottom,
+        }
+    }
+
+    #[test]
+    fn a_merge_no_cell_is_written_for_still_takes_its_columns() {
+        let merges = vec![merged_down(0, 1, 2, 5)];
+        let mut builder = SheetTableBuilder::new(merges, BTreeMap::new(), Unshown::default());
+        builder.start_row(Some(1));
+        builder.place(Cell::with_text("a"), Some((0, 1)));
+        builder.start_row(Some(2));
+        builder.start_row(Some(3));
+        builder.place(Cell::with_text("unseen"), Some((0, 3)));
+        builder.place(Cell::with_text("c"), Some((2, 3)));
+        builder.start_row(Some(5));
+        builder.place(Cell::with_text("d"), Some((2, 5)));
+        let table = builder.finish();
+        assert_eq!(addressed(&table), ["1: 1a", "2:", "3: 1*5 3c", "5: 3d"]);
+        assert_eq!(table.rows[2].cells[0].row_span, 2);
+        assert_eq!(table.cell_columns(), [vec![0], vec![], vec![0, 2], vec![2]]);
+    }
+
+    #[test]
+    fn a_merge_over_a_row_the_sheet_does_not_write_says_its_last_row() {
+        let merges = vec![merged_down(0, 0, 2, 6)];
+        let mut builder = SheetTableBuilder::new(merges, BTreeMap::new(), Unshown::default());
+        builder.start_row(Some(2));
+        builder.place(Cell::with_text("a"), Some((0, 2)));
+        for row in [3, 5, 6] {
+            builder.start_row(Some(row));
+            builder.place(Cell::with_text("b"), Some((1, row)));
+        }
+        let table = builder.finish();
+        assert_eq!(addressed(&table), ["2: 1a*6", "3: 2b", "5: 2b", "6: 2b"]);
+        assert_eq!(table.rows[0].cells[0].row_span, 4);
+    }
+
+    #[test]
+    fn a_cell_without_a_position_stands_after_the_last_one() {
+        let mut builder = SheetTableBuilder::new(Vec::new(), BTreeMap::new(), Unshown::default());
+        builder.start_row(Some(4));
+        builder.place(Cell::new(), Some((0, 4)));
+        builder.place(Cell::new(), None);
+        builder.place(Cell::with_text("c"), None);
+        builder.start_row(None);
+        builder.place(Cell::with_text("a"), None);
+        builder.place(Cell::with_text("b"), None);
+        builder.start_row(None);
+        builder.place(Cell::with_text("d"), Some((3, 9)));
+        let table = builder.finish();
+        assert_eq!(addressed(&table), ["4: 1 2 3c", "5: 1a 2b", "9: 1 2 3 4d"]);
     }
 
     #[test]

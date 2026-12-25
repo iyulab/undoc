@@ -84,6 +84,17 @@ pub struct Cell {
     /// (`#REF!`, `#DIV/0!`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub is_error: bool,
+
+    /// The column a worksheet cell stands in, counted from 1 (column A). With the row's
+    /// [`Row::sheet_row`] it is the cell's address.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sheet_column: Option<u32>,
+
+    /// The last row of a worksheet cell merged over more than one, by the number the sheet shows.
+    /// [`Cell::row_span`] counts the table's rows, and the empty rows of a sheet are not among
+    /// them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sheet_last_row: Option<u32>,
 }
 
 /// What a table was made from.
@@ -211,8 +222,8 @@ pub struct Row {
     pub height: Option<u32>,
 
     /// The row's number in its worksheet, counted from 1 as the sheet shows it. A worksheet's
-    /// empty rows are not table rows, so a row's index does not say it. Columns need no such
-    /// number: a worksheet's table starts at column A ([`Table::cell_columns`]).
+    /// empty rows are not table rows, so a row's index does not say it. A cell says its column
+    /// itself ([`Cell::sheet_column`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sheet_row: Option<u32>,
 

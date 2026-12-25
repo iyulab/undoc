@@ -106,3 +106,36 @@ fn a_value_and_its_comment_are_told_apart_and_addressed() {
     );
     assert!(doc.plain_text().contains("V-11 [Comment: check this]"));
 }
+
+#[test]
+fn a_cell_says_its_column_and_an_error_says_it_is_one() {
+    let rows = format!(
+        r##"<row r="2">{}<c r="D2" t="e"><v>#REF!</v></c><c r="E2"><v>128.61368999999999</v></c></row>"##,
+        cell("B2", "Pump"),
+    );
+    let doc = workbook(&rows, &[]);
+    let json: serde_json::Value = serde_json::from_str(&doc.to_json().unwrap()).unwrap();
+    let text = json.to_string();
+    let Some(Block::Table(table)) = doc.sections[0].content.first() else {
+        panic!("no table");
+    };
+    let cells: Vec<_> = table.rows[0]
+        .cells
+        .iter()
+        .map(|c| (c.sheet_column.unwrap(), c.plain_text(), c.is_error))
+        .collect();
+    let expected = [
+        (1, "", false),
+        (2, "Pump", false),
+        (3, "", false),
+        (4, "#REF!", true),
+        (5, "128.61369", false),
+    ];
+    assert_eq!(cells, expected.map(|(n, t, e)| (n, t.to_string(), e)));
+    assert_eq!(
+        table.rows[0].cells[4].number,
+        "128.61368999999999".parse().ok()
+    );
+    assert!(text.contains(r#""sheet_column":4"#), "{text}");
+    assert_eq!(text.matches(r#""is_error":true"#).count(), 1, "{text}");
+}
