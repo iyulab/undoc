@@ -13,7 +13,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   JSON. The text keeps the digits a number format rounds off, `86.9166666666667%`; under `0.0%` the sheet shows
   `86.9%`. Halves are rounded away from zero on the 15 digits a worksheet has. It is there too for a number under an
   exponent (`1.23E+04`), in thousands, and under a format that shows nothing (an empty string), and is left out where
-  the text is what is seen. Text, Markdown and CSV are unchanged. `.xlsx` and `.xls`.
+  the text is what is seen. `.xlsx` and `.xls`.
+
+### Fixed
+
+- **A number format written as `<numFmt ...></numFmt>` is read**, as `<numFmt .../>` is. A date under one came out as its
+  serial number, 44986 for 2023-03-01. `.xlsx`.
+- **A date or a time is one by the section of the format that shows it.** Under `[=0]"-";yyyy/m/d` only the first section
+  was looked at, and dates and times came out as numbers. `.xlsx` and `.xls`.
 
 ## [0.36.0] - 2026-12-25
 

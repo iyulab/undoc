@@ -29,6 +29,11 @@ impl CellFormat {
         write(&self.sections, value, Digits::Kept)
     }
 
+    /// Which of the sections for numbers shows `value`.
+    pub(crate) fn section_for(&self, value: f64) -> Option<usize> {
+        choose(numeric(&self.sections), value)
+    }
+
     /// `value` as the sheet shows it, rounded to the places the format has; the sign of a section
     /// that tells negative numbers by color alone is written. `None` where the format does not
     /// say, as `General`, whose digits follow the width of the column, or is a fraction, which is
@@ -45,13 +50,18 @@ enum Digits {
     Rounded,
 }
 
+/// The sections of `code` that are for numbers: up to the one for text.
+pub(crate) fn numeric_sections(code: &str) -> impl Iterator<Item = &str> {
+    let numeric = |code: &&str| !Section::read(code).text;
+    split_sections(code).into_iter().take_while(numeric).take(3)
+}
+
 fn write(sections: &[Section], value: f64, digits: Digits) -> Option<String> {
     if !value.is_finite() {
         return None;
     }
     let rounded = digits == Digits::Rounded;
-    let numeric = sections.iter().take_while(|s| !s.text).count().min(3);
-    let sections = &sections[..numeric];
+    let sections = numeric(sections);
     let index = choose(sections, value)?;
     let section = &sections[index];
     if section.unknown || (section.exponent.is_some() && !rounded) {
@@ -157,6 +167,11 @@ fn split_sections(code: &str) -> Vec<&str> {
     }
     sections.push(&code[start..]);
     sections
+}
+
+fn numeric(sections: &[Section]) -> &[Section] {
+    let numeric = sections.iter().take_while(|s| !s.text).count().min(3);
+    &sections[..numeric]
 }
 
 /// Which section shows `value`.

@@ -8,7 +8,7 @@
 
 use std::sync::OnceLock;
 
-use crate::cell_format::CellFormat;
+use crate::cell_format::{numeric_sections, CellFormat};
 use crate::stored_number::as_stored;
 
 /// What a worksheet cell holds: its text, and what the text is of.
@@ -48,14 +48,15 @@ impl CellValue {
 /// The number format of a cell.
 #[derive(Debug, Clone)]
 pub(crate) struct NumberFormat {
-    kind: NumberKind,
+    /// What each section of the code for numbers shows one as.
+    kinds: Vec<NumberKind>,
     code: CellFormat,
 }
 
 impl NumberFormat {
     pub(crate) fn of_code(code: &str) -> Self {
         Self {
-            kind: NumberKind::of_code(code),
+            kinds: numeric_sections(code).map(NumberKind::of_code).collect(),
             code: CellFormat::read(code),
         }
     }
@@ -83,21 +84,31 @@ impl NumberFormat {
             7 | 8 | 39 | 40 => "#,##0.00;(#,##0.00)",
             9 => "0%",
             10 => "0.00%",
+            11 => "0.00E+00",
+            48 => "##0.0E+0",
             41 | 42 => "#,##0;(#,##0);\"-\"",
             43 | 44 => "#,##0.00;(#,##0.00);\"-\"",
             _ => "",
         };
         Self {
-            kind: NumberKind::of_builtin(id),
+            kinds: vec![NumberKind::of_builtin(id)],
             code: CellFormat::read(code),
         }
+    }
+
+    /// What `value` is shown as: by the section for it, and where that is one of a date's or a
+    /// time's it need not be the first.
+    fn kind(&self, value: f64) -> NumberKind {
+        let section = self.code.section_for(value).unwrap_or(0);
+        let kind = self.kinds.get(section).or(self.kinds.first());
+        kind.copied().unwrap_or(NumberKind::Number)
     }
 
     /// What the sheet shows for `value` when that is not `text`, the way it is written here: the
     /// format rounds it, writes it with an exponent, or shows nothing. A date or a time has one
     /// form of its own here, and none of the sheet's.
     pub(crate) fn displayed(&self, value: f64, text: &str) -> Option<String> {
-        match self.kind {
+        match self.kind(value) {
             NumberKind::Number => self.code.displayed(value).filter(|shown| shown != text),
             _ => None,
         }
@@ -107,7 +118,7 @@ impl NumberFormat {
     /// what is written is a number, not a date or a time. `date1904` is the date system that
     /// counts days from 1904 instead of 1900.
     pub(crate) fn write(&self, value: f64, date1904: bool) -> (Option<String>, bool) {
-        match self.kind {
+        match self.kind(value) {
             NumberKind::Number => (self.code.write(value), true),
             kind => {
                 let written = kind.write(value, date1904);
@@ -158,7 +169,7 @@ impl NumberKind {
         }
     }
 
-    /// The kind of a format code, by its first section -- the one for positive numbers.
+    /// The kind of a section of a format code; of a whole code, that of its first.
     ///
     /// Only the letters that stand for a part of the number count: not those in quotes, behind a
     /// `\`, `_` or `*`, or in brackets, which hold a color, a condition or a language -- except
@@ -455,5 +466,28 @@ mod tests {
         assert_eq!(shown(41, 0.0).as_deref(), Some("-"));
         assert_eq!(shown(0, 0.5), None);
         assert_eq!(shown(2, 0.5).as_deref(), Some("0.50"));
+    }
+
+    /// A format can show some numbers as a time and others otherwise.
+    #[test]
+    fn the_section_for_a_number_says_what_it_is() {
+        let shown = |code, value| NumberFormat::of_code(code).write(value, false).0;
+        let code = "[=0]?;[<4.16666666666667][hh]:mm:ss;[hh]:mm";
+        assert_eq!(shown(code, 0.5).as_deref(), Some("12:00:00"));
+        assert_eq!(shown(code, 5.0).as_deref(), Some("120:00"));
+        assert_eq!(
+            shown("[=0]\"-\";yyyy/m/d", 46082.0).as_deref(),
+            Some("2026-03-01")
+        );
+        assert_eq!(shown("yyyy/m/d;@", 46082.0).as_deref(), Some("2026-03-01"));
+        assert_eq!(shown("yyyy/m/d;;", 46082.0).as_deref(), Some("2026-03-01"));
+        assert_eq!(shown("0.0;-0.0;\"none\"", 0.0).as_deref(), Some("none"));
+    }
+
+    #[test]
+    fn a_builtin_exponent_is_what_the_sheet_shows() {
+        let shown = |id, value| NumberFormat::of_builtin(id).displayed(value, "");
+        assert_eq!(shown(11, 103434343.0).as_deref(), Some("1.03E+08"));
+        assert_eq!(shown(48, 12345.0).as_deref(), Some("12.3E+3"));
     }
 }

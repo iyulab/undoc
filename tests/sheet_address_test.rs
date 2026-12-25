@@ -31,7 +31,11 @@ fn workbook_with_formats(rows: &str, comments: &[(&str, &str)], formats: &[&str]
     let (mut codes, mut styles) = (String::new(), String::new());
     for (i, code) in formats.iter().enumerate() {
         let id = 164 + i;
-        codes += &format!(r#"<numFmt numFmtId="{id}" formatCode="{code}"/>"#);
+        // An element without content is written either way.
+        codes += &match i % 2 {
+            0 => format!(r#"<numFmt numFmtId="{id}" formatCode="{code}"/>"#),
+            _ => format!(r#"<numFmt numFmtId="{id}" formatCode="{code}"></numFmt>"#),
+        };
         styles += &format!(r#"<xf numFmtId="{id}"/>"#);
     }
     let files = [
