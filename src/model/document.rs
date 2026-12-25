@@ -258,6 +258,10 @@ impl Document {
                         text.push('\n');
                     }
                     Block::Table(table) => {
+                        if let Some(caption) = table.caption_line() {
+                            text.push_str(&caption);
+                            text.push('\n');
+                        }
                         text.push_str(&table.plain_text());
                         text.push('\n');
                     }

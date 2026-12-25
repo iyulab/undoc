@@ -194,6 +194,7 @@ fn render_section_impl(
                 }
             }
             Block::Table(table) => {
+                push_caption(output, table);
                 output.push_str(&render_table(table, options, resource_map));
                 output.push_str("\n\n");
             }
@@ -404,6 +405,7 @@ fn to_markdown_with_analyzer(
                     para_idx += 1;
                 }
                 Block::Table(table) => {
+                    push_caption(&mut output, table);
                     output.push_str(&render_table(table, options, &resource_map));
                     output.push_str("\n\n");
                 }
@@ -1433,6 +1435,14 @@ fn render_table(table: &Table, options: &RenderOptions, resource_map: &ResourceM
         }
     }
     output
+}
+
+/// Write a table's caption as a paragraph of its own.
+fn push_caption(output: &mut String, table: &Table) {
+    if let Some(caption) = table.caption_line() {
+        output.push_str(&escape_markdown(&caption, false));
+        output.push_str("\n\n");
+    }
 }
 
 /// Render a table to Markdown without the tables nested in its cells.
@@ -2538,7 +2548,7 @@ mod tests {
             is_header: false,
             background: None,
             background_image: None,
-            comment: None,
+            ..Default::default()
         };
 
         table.add_row(Row {
@@ -2582,7 +2592,7 @@ mod tests {
             is_header: false,
             background: None,
             background_image: None,
-            comment: None,
+            ..Default::default()
         };
 
         table.add_row(Row {
@@ -2624,7 +2634,7 @@ mod tests {
             is_header: false,
             background: None,
             background_image: None,
-            comment: None,
+            ..Default::default()
         };
 
         table.add_row(Row {
@@ -2679,7 +2689,7 @@ mod tests {
             is_header: false,
             background: None,
             background_image: None,
-            comment: None,
+            ..Default::default()
         };
 
         let cell2 = Cell {
@@ -2692,7 +2702,7 @@ mod tests {
             is_header: false,
             background: None,
             background_image: None,
-            comment: None,
+            ..Default::default()
         };
 
         table.add_row(Row {
@@ -2844,7 +2854,7 @@ mod tests {
                 is_header: false,
                 background: None,
                 background_image: None,
-                comment: None,
+                ..Default::default()
             }],
             is_header: false,
             ..Default::default()
@@ -3034,7 +3044,7 @@ mod tests {
                 is_header: false,
                 background: None,
                 background_image: None,
-                comment: None,
+                ..Default::default()
             }],
             is_header: false,
             ..Default::default()
@@ -3072,7 +3082,7 @@ mod tests {
             is_header: false,
             background: None,
             background_image: None,
-            comment: None,
+            ..Default::default()
         };
 
         let center_cell = Cell {
@@ -3085,7 +3095,7 @@ mod tests {
             is_header: false,
             background: None,
             background_image: None,
-            comment: None,
+            ..Default::default()
         };
 
         let right_cell = Cell {
@@ -3098,7 +3108,7 @@ mod tests {
             is_header: false,
             background: None,
             background_image: None,
-            comment: None,
+            ..Default::default()
         };
 
         table.add_row(Row {
@@ -3212,7 +3222,7 @@ mod tests {
                     is_header: false,
                     background: None,
                     background_image: None,
-                    comment: None,
+                    ..Default::default()
                 },
                 Cell {
                     content: vec![Paragraph::with_text("B")],
@@ -3224,7 +3234,7 @@ mod tests {
                     is_header: false,
                     background: None,
                     background_image: None,
-                    comment: None,
+                    ..Default::default()
                 },
             ],
             is_header: false,
@@ -3242,7 +3252,7 @@ mod tests {
                 is_header: false,
                 background: None,
                 background_image: None,
-                comment: None,
+                ..Default::default()
             }],
             is_header: false,
             ..Default::default()

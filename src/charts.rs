@@ -3,13 +3,15 @@
 //! Extracts data from chart XML files and converts them to tables for RAG-ready output.
 
 use crate::error::{Error, Result};
-use crate::model::{Cell, Row, Table};
+use crate::model::{Cell, Row, Table, TableSource};
 
 /// Parsed chart data
 #[derive(Debug, Clone)]
 pub struct ChartData {
     /// Chart title (if available)
     pub title: Option<String>,
+    /// The title of the category axis (if it has one)
+    pub category_title: Option<String>,
     /// Category labels (X-axis)
     pub categories: Vec<String>,
     /// Series data
@@ -19,19 +21,30 @@ pub struct ChartData {
 /// A data series in a chart
 #[derive(Debug, Clone)]
 pub struct ChartSeries {
-    /// Series name (legend label)
+    /// Series name (legend label), empty when the file names none
     pub name: String,
     /// Data values
     pub values: Vec<Option<f64>>,
 }
 
 impl ChartData {
-    /// Convert chart data to a Table for markdown rendering
+    /// The chart's numbers as a table: its title the caption, a row for each category. Every word
+    /// in it is the file's.
     pub fn to_table(&self) -> Table {
-        let mut table = Table::new();
+        let mut table = Table {
+            caption: self.title.clone(),
+            source: TableSource::Chart,
+            ..Table::new()
+        };
 
-        // Build header row: Category | Series1 | Series2 | ...
-        let mut header_cells = vec![Cell::header("Category")];
+        // Header row: the category axis | the first series | the second | ...
+        let mut header_cells = vec![match &self.category_title {
+            Some(title) => Cell::header(title),
+            None => Cell {
+                is_header: true,
+                ..Cell::new()
+            },
+        }];
         for series in &self.series {
             header_cells.push(Cell::header(&series.name));
         }
@@ -79,6 +92,7 @@ pub fn parse_chart_xml(xml: &str) -> Result<ChartData> {
 
     let mut chart_data = ChartData {
         title: None,
+        category_title: None,
         categories: Vec::new(),
         series: Vec::new(),
     };
@@ -87,6 +101,8 @@ pub fn parse_chart_xml(xml: &str) -> Result<ChartData> {
 
     // State tracking
     let mut in_title = false;
+    // The axis being read: whether it is the one the categories are on.
+    let mut axis: Option<bool> = None;
     let mut in_ser = false;
     let mut in_tx = false; // Series name / title text
     let mut in_cat = false; // Categories
@@ -110,6 +126,8 @@ pub fn parse_chart_xml(xml: &str) -> Result<ChartData> {
             Ok(quick_xml::events::Event::Start(ref e)) => {
                 let local_name = e.name().local_name();
                 match local_name.as_ref() {
+                    "catAx" | "dateAx" => axis = Some(true),
+                    "valAx" | "serAx" => axis = Some(false),
                     "title" => {
                         in_title = true;
                         current_title.clear();
@@ -153,20 +171,24 @@ pub fn parse_chart_xml(xml: &str) -> Result<ChartData> {
                     "title" => {
                         let title = current_title.trim();
                         if !title.is_empty() {
-                            chart_data.title = Some(title.to_string());
+                            match axis {
+                                None => chart_data.title = Some(title.to_string()),
+                                // A second category axis is the one of the series on the
+                                // second value axis, and mostly not shown.
+                                Some(true) => {
+                                    chart_data.category_title.get_or_insert(title.to_string());
+                                }
+                                Some(false) => {}
+                            }
                         }
                         in_title = false;
                     }
+                    "catAx" | "dateAx" | "valAx" | "serAx" => axis = None,
                     "ser" => {
                         // Save series if we have data
                         if !current_series_name.is_empty() || !current_values.is_empty() {
-                            let name = if current_series_name.is_empty() {
-                                format!("Series {}", chart_data.series.len() + 1)
-                            } else {
-                                current_series_name.clone()
-                            };
                             chart_data.series.push(ChartSeries {
-                                name,
+                                name: current_series_name.clone(),
                                 values: current_values.clone(),
                             });
                         }
@@ -331,6 +353,7 @@ mod tests {
     fn test_chart_to_table() {
         let chart_data = ChartData {
             title: Some("Revenue".to_string()),
+            category_title: None,
             categories: vec!["Q1".to_string(), "Q2".to_string()],
             series: vec![
                 ChartSeries {
@@ -347,10 +370,12 @@ mod tests {
         let table = chart_data.to_table();
 
         assert_eq!(table.row_count(), 3); // header + 2 data rows
-        assert_eq!(table.column_count(), 3); // Category + 2 series
+        assert_eq!(table.column_count(), 3); // categories + 2 series
+        assert_eq!(table.caption.as_deref(), Some("Revenue"));
+        assert_eq!(table.source, TableSource::Chart);
 
         // Check header
-        assert_eq!(table.rows[0].cells[0].plain_text(), "Category");
+        assert_eq!(table.rows[0].cells[0].plain_text(), "");
         assert_eq!(table.rows[0].cells[1].plain_text(), "2010");
         assert_eq!(table.rows[0].cells[2].plain_text(), "2011");
 
@@ -409,6 +434,34 @@ mod tests {
         let chart_data = parse_chart_xml(xml).unwrap();
 
         assert_eq!(chart_data.title.as_deref(), Some("Revenue Growth"));
+    }
+
+    #[test]
+    fn an_axis_title_is_not_the_charts() {
+        let axis = |name: &str, title: &str| {
+            format!(
+                "<c:{name}><c:title><c:tx><c:rich><a:p><a:r><a:t>{title}</a:t></a:r></a:p></c:rich>\
+                 </c:tx></c:title></c:{name}>"
+            )
+        };
+        let read = |title: &str| {
+            let xml = format!(
+                r#"<c:chartSpace xmlns:c="c" xmlns:a="a"><c:chart>{title}<c:plotArea><c:barChart>
+                <c:ser><c:cat><c:strRef><c:strCache><c:pt idx="0"><c:v>Q1</c:v></c:pt></c:strCache>
+                </c:strRef></c:cat><c:val><c:numRef><c:numCache><c:pt idx="0"><c:v>3</c:v></c:pt>
+                </c:numCache></c:numRef></c:val></c:ser></c:barChart>{}{}</c:plotArea></c:chart>
+                </c:chartSpace>"#,
+                axis("catAx", "Quarter"),
+                axis("valAx", "Units"),
+            );
+            parse_chart_xml(&xml).unwrap().to_table()
+        };
+        let table = read("<c:title><c:tx><c:rich><a:p><a:r><a:t>Sales</a:t></a:r></a:p></c:rich></c:tx></c:title>");
+        assert_eq!(table.caption.as_deref(), Some("Sales"));
+        assert_eq!(table.rows[0].cells[0].plain_text(), "Quarter");
+        // A series without a name is not given one.
+        assert_eq!(table.rows[0].cells[1].plain_text(), "");
+        assert_eq!(read("").caption, None);
     }
 
     #[test]

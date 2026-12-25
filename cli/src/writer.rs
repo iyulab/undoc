@@ -260,6 +260,9 @@ impl StreamingWriter {
                         }
                     }
                     Block::Table(t) => {
+                        if let Some(caption) = t.caption_line() {
+                            writeln!(txt, "{caption}")?;
+                        }
                         for row in &t.rows {
                             for cell in &row.cells {
                                 let text = cell.text_with_comment();

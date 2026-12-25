@@ -71,6 +71,24 @@ pub struct Cell {
     pub comment: Option<String>,
 }
 
+/// What a table was made from.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TableSource {
+    /// A table, or a worksheet.
+    #[default]
+    Table,
+    /// The numbers behind a chart: a row for each category, a column for each series. No such
+    /// table is seen in the document.
+    Chart,
+}
+
+impl TableSource {
+    fn is_table(&self) -> bool {
+        *self == Self::Table
+    }
+}
+
 fn default_span() -> u32 {
     1
 }
@@ -235,7 +253,8 @@ pub struct Table {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub column_widths: Option<Vec<u32>>,
 
-    /// Table caption
+    /// Table caption, or the title of the chart the table was made from. It is written before
+    /// the table.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub caption: Option<String>,
 
@@ -247,9 +266,20 @@ pub struct Table {
     /// the rows like any others.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hidden_columns: Vec<u32>,
+
+    /// What the table was made from; left out of the JSON for a table.
+    #[serde(default, skip_serializing_if = "TableSource::is_table")]
+    pub source: TableSource,
 }
 
 impl Table {
+    /// The caption on one line; `None` when there is nothing in it.
+    pub fn caption_line(&self) -> Option<String> {
+        let caption = self.caption.as_deref()?;
+        let line = caption.split_whitespace().collect::<Vec<_>>().join(" ");
+        (!line.is_empty()).then_some(line)
+    }
+
     /// Create a new empty table.
     pub fn new() -> Self {
         Self::default()

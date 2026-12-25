@@ -38,6 +38,10 @@ pub fn to_text(doc: &Document, options: &RenderOptions) -> Result<String> {
                     }
                 }
                 Block::Table(table) => {
+                    if let Some(caption) = table.caption_line() {
+                        output.push_str(&caption);
+                        output.push('\n');
+                    }
                     output.push_str(&render_table_text(table));
                     output.push_str("\n\n");
                 }

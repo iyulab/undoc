@@ -198,23 +198,7 @@ impl DocxParser {
                 let chart_xml = self.container.read_xml(&chart_path)?;
                 let chart_data = charts::parse_chart_xml(&chart_xml)?;
                 if !chart_data.is_empty() {
-                    let mut table = chart_data.to_table();
-                    // Add chart title if available
-                    if let Some(ref title) = chart_data.title {
-                        if !title.is_empty() {
-                            if let Some(first_row) = table.rows.first_mut() {
-                                if let Some(first_cell) = first_row.cells.first_mut() {
-                                    let original = first_cell.plain_text();
-                                    first_cell.content.clear();
-                                    first_cell.content.push(Paragraph::with_text(format!(
-                                        "{} ({})",
-                                        original, title
-                                    )));
-                                }
-                            }
-                        }
-                    }
-                    tables.push(table);
+                    tables.push(chart_data.to_table());
                 }
             }
         }
@@ -1606,7 +1590,7 @@ impl DocxParser {
                                     is_header: is_header_row,
                                     background: None,
                                     background_image: None,
-                                    comment: None,
+                                    ..Default::default()
                                 };
                                 // Track as vMerge origin: row_idx = table.rows.len() (index
                                 // the current row will have once pushed in </w:tr> handler)
