@@ -6,9 +6,9 @@
 //! positions a merge covers, trim the empty edges, and keep row spans within the rows that are
 //! actually there. Each reader supplies cells; this does the rest.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
-use crate::model::{Cell, Row, Table};
+use crate::model::{Cell, Row, RowVisibility, Table};
 
 /// One merged range, in 0-based columns and 1-based sheet rows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -17,6 +17,18 @@ pub(crate) struct MergeRange {
     pub top: u32,
     pub right: u32,
     pub bottom: u32,
+}
+
+/// What a worksheet does not show of its grid.
+#[derive(Debug, Default)]
+pub(crate) struct Unshown {
+    /// Hidden rows known before the rows are read, by 1-based number. A format that says it on
+    /// the row itself calls [`SheetTableBuilder::hide_row`] instead.
+    pub rows: HashSet<u32>,
+    /// The rows under each filter in force, first and last, 1-based and without its header row.
+    pub filtered: Vec<(u32, u32)>,
+    /// Hidden columns, first and last, 1-based.
+    pub columns: Vec<(u32, u32)>,
 }
 
 /// What a sheet position is with respect to the merged ranges.
@@ -101,6 +113,7 @@ pub(crate) struct SheetTableBuilder {
     /// when its cell is placed; one whose cell or row the worksheet does not write gets a cell of
     /// its own on the way past.
     comments: BTreeMap<(u32, u32), String>,
+    unshown: Unshown,
     /// The row being read, its sheet row number, and the next grid column not yet
     /// accounted for in it.
     row: Option<Row>,
@@ -110,11 +123,16 @@ pub(crate) struct SheetTableBuilder {
 
 impl SheetTableBuilder {
     /// `comments` are keyed by `(1-based sheet row, 0-based column)`.
-    pub fn new(merges: Vec<MergeRange>, comments: BTreeMap<(u32, u32), String>) -> Self {
+    pub fn new(
+        merges: Vec<MergeRange>,
+        comments: BTreeMap<(u32, u32), String>,
+        unshown: Unshown,
+    ) -> Self {
         Self {
             table: Table::new(),
             merges: SheetMerges::new(merges),
             comments,
+            unshown,
             row: None,
             sheet_row: None,
             next_col: 0,
@@ -133,6 +151,14 @@ impl SheetTableBuilder {
             self.write_comment_rows(sheet_row);
         }
         self.open_row(sheet_row);
+    }
+
+    /// The row being read is a hidden one.
+    #[cfg(feature = "xlsx")]
+    pub fn hide_row(&mut self) {
+        if let Some(row) = self.row.as_mut() {
+            row.visibility = RowVisibility::Hidden;
+        }
     }
 
     fn open_row(&mut self, sheet_row: Option<u32>) {
@@ -174,6 +200,15 @@ impl SheetTableBuilder {
         }
         if let Some(mut row) = self.row.take() {
             row.sheet_row = self.sheet_row;
+            if let Some(number) = self.sheet_row {
+                let under = |&(first, last): &(u32, u32)| (first..=last).contains(&number);
+                if self.unshown.rows.contains(&number) {
+                    row.visibility = RowVisibility::Hidden;
+                }
+                if !row.visibility.is_visible() && self.unshown.filtered.iter().any(under) {
+                    row.visibility = RowVisibility::Filtered;
+                }
+            }
             self.table.add_row(row);
         }
     }
@@ -280,6 +315,15 @@ impl SheetTableBuilder {
                 let kept = cols.iter().take_while(|&&col| col < keep).count();
                 row.cells.truncate(kept);
             }
+            // Only the columns the table has: sheets hide the thousands past their last one too.
+            let mut ranges = std::mem::take(&mut self.unshown.columns);
+            ranges.sort_unstable();
+            let mut next = 1;
+            for (first, last) in ranges {
+                let last = last.min(keep as u32);
+                table.hidden_columns.extend(first.max(next)..=last);
+                next = next.max(last + 1);
+            }
         }
 
         clamp_row_spans(&mut table);
@@ -320,7 +364,7 @@ mod tests {
 
     #[test]
     fn an_empty_cell_far_right_does_not_fill_the_row() {
-        let mut builder = SheetTableBuilder::new(Vec::new(), BTreeMap::new());
+        let mut builder = SheetTableBuilder::new(Vec::new(), BTreeMap::new(), Unshown::default());
         builder.start_row(Some(1));
         builder.place(Cell::with_text("a"), Some((0, 1)));
         builder.place(Cell::new(), Some((16_383, 1)));
@@ -332,7 +376,7 @@ mod tests {
 
     #[test]
     fn an_empty_cell_between_contents_keeps_its_column() {
-        let mut builder = SheetTableBuilder::new(Vec::new(), BTreeMap::new());
+        let mut builder = SheetTableBuilder::new(Vec::new(), BTreeMap::new(), Unshown::default());
         builder.start_row(Some(1));
         builder.place(Cell::with_text("a"), Some((0, 1)));
         builder.place(Cell::new(), Some((2, 1)));
@@ -350,7 +394,7 @@ mod tests {
             top: 1,
             bottom: 1,
         };
-        let mut builder = SheetTableBuilder::new(vec![merge], BTreeMap::new());
+        let mut builder = SheetTableBuilder::new(vec![merge], BTreeMap::new(), Unshown::default());
         builder.start_row(Some(1));
         builder.place(Cell::with_text("a"), Some((0, 1)));
         builder.place(Cell::new(), Some((2, 1)));
@@ -364,7 +408,7 @@ mod tests {
     fn a_comment_gets_the_cell_or_the_row_the_sheet_does_not_write() {
         let comments = [(1, 0), (3, 0), (3, 1), (3, 3), (4, 1), (9, 2)];
         let comments = comments.map(|(row, col)| ((row, col), format!("{row},{col}")));
-        let mut builder = SheetTableBuilder::new(Vec::new(), comments.into());
+        let mut builder = SheetTableBuilder::new(Vec::new(), comments.into(), Unshown::default());
         builder.start_row(Some(3));
         builder.place(Cell::with_text("b"), Some((1, 3)));
         builder.place(Cell::with_text("e"), Some((4, 3)));

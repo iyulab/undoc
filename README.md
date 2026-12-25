@@ -830,7 +830,7 @@ shows it, and the commands report it on standard error. `RenderOptions::with_inc
 | Hidden text, by its own formatting or its style | left out, counted | -- | -- |
 | Hidden and very hidden sheets | -- | left out, counted | -- |
 | Hidden slides | -- | -- | left out, counted |
-| Hidden rows and columns | -- | **written**: filters and outlines hide them too | -- |
+| Hidden rows and columns | -- | **written**: filters and outlines hide them too; in the JSON a `visibility` of the row, `hidden` or `filtered`, and the table's `hidden_columns` | -- |
 | Hidden shapes and pictures | left out, counted in `.docx` (not charts); **written** in `.doc` | left out, counted in `.xlsx` (pictures; text in shapes is not read) | left out, counted in `.pptx`; **written** in `.ppt` |
 | Deleted text of tracked changes | left out unless `RevisionHandling` asks for it; not counted | -- | -- |
 | Comments | not read | **written**, after the text of their cell; in the JSON a `comment` of the cell, apart from its text, and not in CSV | not read |

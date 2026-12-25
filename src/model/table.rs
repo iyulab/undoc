@@ -1,6 +1,6 @@
 //! Table model structures.
 
-use super::Paragraph;
+use super::{Paragraph, RowVisibility};
 use serde::{Deserialize, Serialize};
 use unparser_shared::csv;
 
@@ -182,6 +182,10 @@ pub struct Row {
     /// number: a worksheet's table starts at column A ([`Table::cell_columns`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sheet_row: Option<u32>,
+
+    /// Whether the worksheet shows the row.
+    #[serde(default, skip_serializing_if = "RowVisibility::is_visible")]
+    pub visibility: RowVisibility,
 }
 
 impl Row {
@@ -238,6 +242,11 @@ pub struct Table {
     /// Table style ID
     #[serde(skip_serializing_if = "Option::is_none")]
     pub style_id: Option<String>,
+
+    /// The columns the worksheet hides, counted from 1 (column A), in order. Their cells are in
+    /// the rows like any others.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hidden_columns: Vec<u32>,
 }
 
 impl Table {

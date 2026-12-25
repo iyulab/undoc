@@ -33,6 +33,30 @@ impl Visibility {
     }
 }
 
+/// Whether a worksheet's row is shown.
+///
+/// A row that is not is written like the rest, and said here and in the JSON: filters and
+/// outlines put rows away for the moment, so what to do with one is the reader's to decide.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RowVisibility {
+    /// Shown.
+    #[default]
+    Visible,
+    /// Hidden by hand, or folded away with its outline group.
+    Hidden,
+    /// Left out by the filter in force over it. A file marks such a row like one hidden by
+    /// hand, so one hidden by hand among filtered rows is said to be filtered too.
+    Filtered,
+}
+
+impl RowVisibility {
+    /// Whether the row is shown.
+    pub fn is_visible(&self) -> bool {
+        *self == RowVisibility::Visible
+    }
+}
+
 /// How much of a document, or of one section, is hidden.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HiddenContent {

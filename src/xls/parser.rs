@@ -14,7 +14,7 @@ use crate::error::{Error, Result};
 use crate::model::{
     Block, Cell, Document, Metadata, Paragraph, Resource, Section, TextRun, Visibility,
 };
-use crate::sheet::{MergeRange, SheetTableBuilder};
+use crate::sheet::{MergeRange, SheetTableBuilder, Unshown};
 
 /// The BIFF generation a stream is written in. Each one changed the record layouts the reader
 /// relies on: BIFF2 heads its cells with attribute bytes rather than an XF index, BIFF3–BIFF4
@@ -96,6 +96,9 @@ struct Globals {
     codepage: u16,
     /// The pictures the workbook keeps (BIFF8), shared by every sheet's copy of the globals.
     drawing_group: Option<Arc<DrawingGroup>>,
+    /// The rows under a sheet's filter, first and last, 1-based and without its header row, by
+    /// the offset the sheet begins at (BIFF8).
+    filters: HashMap<usize, (u32, u32)>,
 }
 
 /// Where a cell's number format comes from: its XF record (BIFF3 and later), or for BIFF2 the
@@ -297,7 +300,11 @@ fn scan(stream: &[u8], offset: usize, biff: Biff, inherited: Option<u16>) -> Res
         date1904: false,
         codepage: 0,
         drawing_group: None,
+        filters: HashMap::new(),
     };
+    // Every sheet's offset, charts and macro sheets too, since names count them all.
+    let mut offsets: Vec<usize> = Vec::new();
+    let mut filters: Vec<(u16, (u32, u32))> = Vec::new();
     let mut records = Records::new(stream, offset);
     let _bof = records.next(); // this substream's BOF
     let mut depth = 0usize;
@@ -328,6 +335,7 @@ fn scan(stream: &[u8], offset: usize, biff: Biff, inherited: Option<u16>) -> Res
             }
             rec::BOUNDSHEET8 if biff >= Biff::V5 => {
                 let offset = c.u32()? as usize;
+                offsets.push(offset);
                 // `hsState` ([MS-XLS] 2.4.28): the low two bits.
                 let visibility = match c.u8()? & 0x03 {
                     1 => Visibility::Hidden,
@@ -345,6 +353,7 @@ fn scan(stream: &[u8], offset: usize, biff: Biff, inherited: Option<u16>) -> Res
                     sheets.push((name, visibility, offset));
                 }
             }
+            rec::LBL if biff == Biff::V8 => filters.extend(filter_range(record.data())),
             rec::SHEETHDR if biff == Biff::V4 => {
                 let _length = c.u32()?;
                 let name = Text::Bytes(c.byte_string8()?);
@@ -395,6 +404,13 @@ fn scan(stream: &[u8], offset: usize, biff: Biff, inherited: Option<u16>) -> Res
         }
     }
 
+    globals.filters = filters
+        .into_iter()
+        .filter_map(|(sheet, rows)| {
+            let index = usize::from(sheet).checked_sub(1)?;
+            Some((*offsets.get(index)?, rows))
+        })
+        .collect();
     globals.drawing_group = (!drawing_group.is_empty())
         .then(|| DrawingGroup::new(drawing_group))
         .flatten()
@@ -415,6 +431,25 @@ fn scan(stream: &[u8], offset: usize, biff: Biff, inherited: Option<u16>) -> Res
         .map(|(index, code)| (index, code.resolve(globals.codepage)))
         .collect();
     Ok(globals)
+}
+
+/// The sheet, counted from 1, and the rows under its filter that a defined name gives, where it
+/// is the name Excel keeps a filter's range under ([MS-XLS] `Lbl`: the built-in name 0x0D,
+/// `_FilterDatabase`, whose formula is one area of a sheet).
+fn filter_range(data: &[u8]) -> Option<(u16, (u32, u32))> {
+    const BUILT_IN: u8 = 0x20;
+    let u16_at = |at: usize| Some(u16::from_le_bytes([*data.get(at)?, *data.get(at + 1)?]));
+    let sheet = u16_at(8)?;
+    // The name: its width flag and one character. The formula: `PtgArea3d`, whose class is in
+    // the bits above its number, the sheet it is on, and its first and last row.
+    if data.first()? & BUILT_IN == 0
+        || data.get(14..16)? != [0, 0x0D]
+        || data.get(16)? & 0x1F != 0x1B
+    {
+        return None;
+    }
+    let (first, last) = (u16_at(19)?, u16_at(21)?);
+    Some((sheet, (u32::from(first) + 2, u32::from(last) + 1)))
 }
 
 fn most_common(values: impl Iterator<Item = u16>) -> Option<u16> {
@@ -491,6 +526,7 @@ fn read_sheet(stream: &[u8], offset: usize, globals: &Globals) -> Result<crate::
     let mut comments: HashMap<(u16, u16), String> = HashMap::new();
     // BIFF2–BIFF7: a comment's text is in its NOTE, carried on by NOTEs for row 0xFFFF.
     let mut notes: Vec<((u16, u16), Vec<u8>)> = Vec::new();
+    let mut unshown = Unshown::default();
     // Substreams nested in the sheet — an embedded chart — end with an EOF of their own.
     let mut depth = 0usize;
     for record in records {
@@ -613,6 +649,23 @@ fn read_sheet(stream: &[u8], offset: usize, globals: &Globals) -> Result<crate::
                     },
                 );
             }
+            // `fDyZero` ([MS-XLS] `Row`). A row or a column whose record cannot be read is a
+            // shown one.
+            rec::ROW if biff >= Biff::V3 => {
+                if record.data().get(12).is_some_and(|flags| flags & 0x20 != 0) {
+                    unshown.rows.insert(u32::from(c.u16()?) + 1);
+                }
+            }
+            // `fHidden` ([MS-XLS] `ColInfo`).
+            rec::COLINFO if biff >= Biff::V3 => {
+                if record.data().get(8).is_some_and(|flags| flags & 0x01 != 0) {
+                    let (first, last) = (c.u16()?, c.u16()?);
+                    unshown
+                        .columns
+                        .push((u32::from(first) + 1, u32::from(last) + 1));
+                }
+            }
+            rec::FILTERMODE => unshown.filtered.extend(globals.filters.get(&offset)),
             rec::HLINK if biff == Biff::V8 => {
                 let (top, bottom, left, right) = (c.u16()?, c.u16()?, c.u16()?, c.u16()?);
                 // A link that cannot be read is left out, not the sheet.
@@ -681,7 +734,7 @@ fn read_sheet(stream: &[u8], offset: usize, globals: &Globals) -> Result<crate::
         .map(|((row, col), text)| ((row as u32 + 1, col as u32), normalize_breaks(&text)))
         .collect();
 
-    let mut builder = SheetTableBuilder::new(merges, comments);
+    let mut builder = SheetTableBuilder::new(merges, comments, unshown);
     let mut current_row = None;
     for ((row, col), text) in cells {
         if current_row != Some(row) {

@@ -27,6 +27,14 @@ pub(super) const FORMULA: u16 = 0x0006;
 pub(super) const STRING: u16 = 0x0207;
 pub(super) const BOOLERR: u16 = 0x0205;
 pub(super) const MERGEDCELLS: u16 = 0x00E5;
+/// A row's properties (BIFF3 and later).
+pub(super) const ROW: u16 = 0x0208;
+/// The properties of a run of columns.
+pub(super) const COLINFO: u16 = 0x007D;
+/// A defined name.
+pub(super) const LBL: u16 = 0x0018;
+/// The sheet has a filter in force.
+pub(super) const FILTERMODE: u16 = 0x009B;
 pub(super) const HLINK: u16 = 0x01B8;
 pub(super) const OBJ: u16 = 0x005D;
 pub(super) const TXO: u16 = 0x01B6;

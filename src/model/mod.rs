@@ -11,7 +11,7 @@ mod resource;
 mod table;
 
 pub use document::*;
-pub use hidden::{HiddenContent, Visibility};
+pub use hidden::{HiddenContent, RowVisibility, Visibility};
 pub use paragraph::*;
 pub use resource::*;
 pub use table::*;

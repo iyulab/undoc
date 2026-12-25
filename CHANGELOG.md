@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **A worksheet's hidden rows and columns are marked.** A table row read from `.xlsx` or `.xls` that the sheet does not
+  show carries `visibility` in the model and the JSON: `hidden` when it is hidden by hand or folded away with its
+  outline group, `filtered` when a filter in force leaves it out. The table's `hidden_columns` lists the columns it
+  hides, counted from 1 (column A). Both are left out where everything is shown. Their cells are written as before, in
+  every output.
+  A file marks a filtered row like one hidden by hand, so any hidden row under a filter in force is said to be
+  `filtered`. Workbooks older than Excel 97 say `hidden` for both.
+
 ## [0.34.0] - 2026-12-24
 
 ### Added

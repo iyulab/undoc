@@ -9,7 +9,7 @@ use crate::model::{
     Block, Cell, Document, InlineImage, Metadata, Paragraph, Resource, ResourceRole, Section,
     Table, TextRun, Visibility,
 };
-use crate::sheet::{MergeRange, SheetTableBuilder};
+use crate::sheet::{MergeRange, SheetTableBuilder, Unshown};
 use std::collections::HashMap;
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::Path;
@@ -297,8 +297,14 @@ impl XlsxParser {
                 let hyperlink_map = Self::parse_hyperlinks(&xml, &sheet_rels);
                 let comment_map =
                     Self::find_and_parse_comments(&self.container, &sheet_rels, sheet_dir)?;
-                let table =
-                    self.parse_sheet(&xml, &hyperlink_map, &comment_map, rich_value_images)?;
+                let table_filters = self.table_filters(&sheet_rels, sheet_dir)?;
+                let table = self.parse_sheet(
+                    &xml,
+                    &hyperlink_map,
+                    &comment_map,
+                    rich_value_images,
+                    table_filters,
+                )?;
                 section.add_block(Block::Table(table));
 
                 // The sheet's background picture (`<picture r:id>`), drawn behind the cells.
@@ -328,39 +334,61 @@ impl XlsxParser {
         Ok(meta)
     }
 
-    /// Parse the merged ranges (`<mergeCell ref="A1:C3">`) of a worksheet.
-    fn parse_merge_cells(xml: &str) -> Vec<MergeRange> {
-        let mut ranges = Vec::new();
+    /// Parse what a worksheet says of its grid apart from the cells: the merged ranges
+    /// (`<mergeCell ref="A1:C3">`), the hidden columns (`<col min max hidden>`) and the rows its
+    /// filter covers. A table part has only the last.
+    fn parse_layout(xml: &str) -> (Vec<MergeRange>, Unshown) {
+        let mut merges = Vec::new();
+        let mut unshown = Unshown::default();
         let mut reader = crate::decode::reader_for(xml);
         reader.config_mut().trim_text(true);
 
         let mut buf = Vec::new();
+        // The views other users keep of the sheet have filters of their own, not in force here.
+        let mut in_custom_views = false;
+        // The rows of the filter being read, and whether it is inside a column's criteria.
+        let mut filter: Option<(u32, u32)> = None;
+        let mut in_filter_column = false;
 
         loop {
             match reader.read_event_into(&mut buf) {
-                Ok(quick_xml::events::Event::Empty(ref e))
-                | Ok(quick_xml::events::Event::Start(ref e))
-                    if e.name().local_name().as_ref() == "mergeCell" =>
-                {
-                    for attr in e.attributes().flatten() {
-                        if attr.key.as_ref() == "ref" {
-                            let range = attr.value.as_ref();
-                            // Parse range like "A1:C3" or "G11:H11"
-                            if let Some((start, end)) = range.split_once(':') {
-                                if let (Some((start_col, start_row)), Some((end_col, end_row))) =
-                                    (Self::parse_cell_ref(start), Self::parse_cell_ref(end))
-                                {
-                                    ranges.push(MergeRange {
-                                        left: start_col.min(end_col),
-                                        top: start_row.min(end_row),
-                                        right: start_col.max(end_col),
-                                        bottom: start_row.max(end_row),
-                                    });
-                                }
+                Ok(
+                    ref event @ (quick_xml::events::Event::Start(ref e)
+                    | quick_xml::events::Event::Empty(ref e)),
+                ) => {
+                    let opens = matches!(event, quick_xml::events::Event::Start(_));
+                    match e.name().local_name().as_ref() {
+                        "mergeCell" => merges.extend(ref_range(e)),
+                        "col" if flag(e, "hidden") => {
+                            let number = |name| {
+                                e.attributes()
+                                    .flatten()
+                                    .find(|a| a.key.as_ref() == name)
+                                    .and_then(|a| a.value.parse::<u32>().ok())
+                            };
+                            if let (Some(min), Some(max)) = (number("min"), number("max")) {
+                                unshown.columns.push((min, max));
                             }
                         }
+                        "customSheetViews" => in_custom_views = opens,
+                        "autoFilter" if !in_custom_views => {
+                            filter = ref_range(e).map(|r| (r.top + 1, r.bottom));
+                        }
+                        "filterColumn" => in_filter_column = opens,
+                        // Any criterion puts the filter in force; a column without one only has
+                        // its button changed.
+                        name if in_filter_column && name != "extLst" => {
+                            unshown.filtered.extend(filter.take());
+                        }
+                        _ => {}
                     }
                 }
+                Ok(quick_xml::events::Event::End(ref e)) => match e.name().local_name().as_ref() {
+                    "customSheetViews" => in_custom_views = false,
+                    "autoFilter" => filter = None,
+                    "filterColumn" => in_filter_column = false,
+                    _ => {}
+                },
                 Ok(quick_xml::events::Event::Eof) => break,
                 Err(_) => break,
                 _ => {}
@@ -368,7 +396,27 @@ impl XlsxParser {
             buf.clear();
         }
 
-        ranges
+        (merges, unshown)
+    }
+
+    /// The rows under the filters of a sheet's tables. A table's filter is kept in the table's
+    /// own part.
+    fn table_filters(
+        &self,
+        sheet_rels: &HashMap<String, (String, String)>,
+        sheet_dir: &str,
+    ) -> Result<Vec<(u32, u32)>> {
+        let mut filtered = Vec::new();
+        for (rel_type, target) in sheet_rels.values() {
+            if !rel_type.ends_with("/table") {
+                continue;
+            }
+            let path = Self::resolve_relative_path(sheet_dir, target);
+            if let Some(xml) = self.container.read_xml_optional(&path)? {
+                filtered.extend(Self::parse_layout(&xml).1.filtered);
+            }
+        }
+        Ok(filtered)
     }
 
     /// Parse a cell reference like `"A1"` into `(0-based column, 1-based row)`.
@@ -418,8 +466,11 @@ impl XlsxParser {
         hyperlink_map: &HashMap<String, String>,
         comment_map: &HashMap<String, String>,
         rich_value_images: &HashMap<u32, String>,
+        table_filters: Vec<(u32, u32)>,
     ) -> Result<Table> {
-        // First pass: parse merge cells
+        // First pass: what comes after the cells but bears on them.
+        let (merges, mut unshown) = Self::parse_layout(xml);
+        unshown.filtered.extend(table_filters);
         let comments = comment_map
             .iter()
             .filter_map(|(at, text)| {
@@ -427,7 +478,7 @@ impl XlsxParser {
                 Some(((row, col), text.clone()))
             })
             .collect();
-        let mut sheet = SheetTableBuilder::new(Self::parse_merge_cells(xml), comments);
+        let mut sheet = SheetTableBuilder::new(merges, comments, unshown);
         let mut reader = crate::decode::reader_for(xml);
         // IMPORTANT: Don't trim text - preserve whitespace from xml:space="preserve" elements
         // Excel cell values may contain significant leading/trailing spaces
@@ -455,6 +506,9 @@ impl XlsxParser {
                                     .find(|a| a.key.as_ref() == "r")
                                     .and_then(|a| a.value.parse().ok()),
                             );
+                            if flag(e, "hidden") {
+                                sheet.hide_row();
+                            }
                         }
                         "c" if in_row => {
                             in_cell = true;
@@ -1589,6 +1643,28 @@ impl XlsxParser {
     }
 }
 
+/// Whether an element's boolean attribute is set (`xsd:boolean`).
+fn flag(e: &quick_xml::events::BytesStart<'_>, name: &str) -> bool {
+    e.attributes()
+        .flatten()
+        .find(|a| a.key.as_ref() == name)
+        .is_some_and(|a| matches!(a.value.as_ref(), "1" | "true"))
+}
+
+/// The range of cells an element's `ref` names, `A1:C3`.
+fn ref_range(e: &quick_xml::events::BytesStart<'_>) -> Option<MergeRange> {
+    let attr = e.attributes().flatten().find(|a| a.key.as_ref() == "ref")?;
+    let (start, end) = attr.value.split_once(':')?;
+    let (start_col, start_row) = XlsxParser::parse_cell_ref(start)?;
+    let (end_col, end_row) = XlsxParser::parse_cell_ref(end)?;
+    Some(MergeRange {
+        left: start_col.min(end_col),
+        top: start_row.min(end_row),
+        right: start_col.max(end_col),
+        bottom: start_row.max(end_row),
+    })
+}
+
 /// The relationship id of a worksheet's background picture (`<picture r:id="…"/>`).
 fn sheet_picture_rel(xml: &str) -> Option<String> {
     let mut reader = crate::decode::reader_for(xml);
@@ -1655,7 +1731,13 @@ mod tests {
             </worksheet>"#;
 
         let table = parser
-            .parse_sheet(sheet_xml, &HashMap::new(), &HashMap::new(), &HashMap::new())
+            .parse_sheet(
+                sheet_xml,
+                &HashMap::new(),
+                &HashMap::new(),
+                &HashMap::new(),
+                Vec::new(),
+            )
             .unwrap();
 
         assert_eq!(table.rows.len(), 1);
@@ -1681,7 +1763,13 @@ mod tests {
             </worksheet>"#;
 
         let table = parser
-            .parse_sheet(sheet_xml, &HashMap::new(), &HashMap::new(), &HashMap::new())
+            .parse_sheet(
+                sheet_xml,
+                &HashMap::new(),
+                &HashMap::new(),
+                &HashMap::new(),
+                Vec::new(),
+            )
             .unwrap();
 
         assert_eq!(table.rows[0].cells[0].plain_text(), "a\nb & c &bogus; d");
@@ -1704,7 +1792,13 @@ mod tests {
             </worksheet>"#;
 
         let table = parser
-            .parse_sheet(sheet_xml, &HashMap::new(), &HashMap::new(), &HashMap::new())
+            .parse_sheet(
+                sheet_xml,
+                &HashMap::new(),
+                &HashMap::new(),
+                &HashMap::new(),
+                Vec::new(),
+            )
             .expect("stray & must not abort parsing");
         assert_eq!(table.rows[0].cells[0].plain_text(), "5");
     }
@@ -1725,7 +1819,13 @@ mod tests {
             </worksheet>"#;
 
         let table = parser
-            .parse_sheet(sheet_xml, &HashMap::new(), &HashMap::new(), &HashMap::new())
+            .parse_sheet(
+                sheet_xml,
+                &HashMap::new(),
+                &HashMap::new(),
+                &HashMap::new(),
+                Vec::new(),
+            )
             .unwrap();
 
         assert_eq!(table.rows.len(), 0);
@@ -1753,7 +1853,13 @@ mod tests {
             </worksheet>"#;
 
         let table = parser
-            .parse_sheet(sheet_xml, &HashMap::new(), &HashMap::new(), &HashMap::new())
+            .parse_sheet(
+                sheet_xml,
+                &HashMap::new(),
+                &HashMap::new(),
+                &HashMap::new(),
+                Vec::new(),
+            )
             .unwrap();
 
         assert_eq!(
@@ -1779,7 +1885,13 @@ mod tests {
             </worksheet>"#;
 
         let table = parser
-            .parse_sheet(sheet_xml, &HashMap::new(), &HashMap::new(), &HashMap::new())
+            .parse_sheet(
+                sheet_xml,
+                &HashMap::new(),
+                &HashMap::new(),
+                &HashMap::new(),
+                Vec::new(),
+            )
             .unwrap();
 
         assert_eq!(table.rows.len(), 1);
@@ -1809,7 +1921,13 @@ mod tests {
             </worksheet>"#;
 
         let table = parser
-            .parse_sheet(sheet_xml, &HashMap::new(), &HashMap::new(), &HashMap::new())
+            .parse_sheet(
+                sheet_xml,
+                &HashMap::new(),
+                &HashMap::new(),
+                &HashMap::new(),
+                Vec::new(),
+            )
             .unwrap();
 
         assert_eq!(table.rows.len(), 1);
@@ -1847,7 +1965,13 @@ mod tests {
             </worksheet>"#;
 
         let table = parser
-            .parse_sheet(sheet_xml, &HashMap::new(), &HashMap::new(), &HashMap::new())
+            .parse_sheet(
+                sheet_xml,
+                &HashMap::new(),
+                &HashMap::new(),
+                &HashMap::new(),
+                Vec::new(),
+            )
             .unwrap();
 
         assert_eq!(table.rows.len(), 2);
@@ -1885,7 +2009,13 @@ mod tests {
             </worksheet>"#;
 
         let table = parser
-            .parse_sheet(sheet_xml, &HashMap::new(), &HashMap::new(), &HashMap::new())
+            .parse_sheet(
+                sheet_xml,
+                &HashMap::new(),
+                &HashMap::new(),
+                &HashMap::new(),
+                Vec::new(),
+            )
             .unwrap();
 
         assert_eq!(
@@ -1910,7 +2040,13 @@ mod tests {
             </row></sheetData></worksheet>"#;
 
         let table = parser
-            .parse_sheet(sheet_xml, &HashMap::new(), &HashMap::new(), &HashMap::new())
+            .parse_sheet(
+                sheet_xml,
+                &HashMap::new(),
+                &HashMap::new(),
+                &HashMap::new(),
+                Vec::new(),
+            )
             .unwrap();
 
         let texts: Vec<String> = table.rows[0].cells.iter().map(|c| c.plain_text()).collect();
@@ -1933,7 +2069,13 @@ mod tests {
             </worksheet>"#;
 
         let table = parser
-            .parse_sheet(sheet_xml, &HashMap::new(), &HashMap::new(), &HashMap::new())
+            .parse_sheet(
+                sheet_xml,
+                &HashMap::new(),
+                &HashMap::new(),
+                &HashMap::new(),
+                Vec::new(),
+            )
             .unwrap();
 
         assert_eq!(table.rows.len(), 2);
@@ -2224,8 +2366,106 @@ mod tests {
     fn sheet_table(body: &str) -> Table {
         let xml = worksheet(body);
         test_parser()
-            .parse_sheet(&xml, &HashMap::new(), &HashMap::new(), &HashMap::new())
+            .parse_sheet(
+                &xml,
+                &HashMap::new(),
+                &HashMap::new(),
+                &HashMap::new(),
+                Vec::new(),
+            )
             .unwrap()
+    }
+
+    use crate::model::RowVisibility;
+
+    fn row_states(table: &Table) -> Vec<(u32, RowVisibility)> {
+        let rows = table.rows.iter();
+        rows.map(|r| (r.sheet_row.unwrap(), r.visibility)).collect()
+    }
+
+    #[test]
+    fn hidden_rows_and_columns_are_marked_and_kept() {
+        let table = sheet_table(
+            r#"<cols><col min="2" max="2" hidden="1"/><col min="3" max="3" hidden="0"/>
+               <col min="4" max="16384" hidden="true"/></cols>
+               <sheetData><row r="4"><c r="A4"><v>1</v></c><c r="C4"><v>2</v></c></row>
+               <row r="7" hidden="1"><c r="B7"><v>3</v></c></row>
+               <row r="8" collapsed="1"><c r="A8"><v>4</v></c></row></sheetData>"#,
+        );
+        use RowVisibility::{Hidden, Visible};
+        assert_eq!(
+            row_states(&table),
+            [(4, Visible), (7, Hidden), (8, Visible)]
+        );
+        assert_eq!(table.rows[1].cells[1].plain_text(), "3");
+        // Columns past the table's last are none of its.
+        assert_eq!(table.hidden_columns, [2]);
+        let json = serde_json::to_value(&table).unwrap();
+        assert_eq!(json["rows"][1]["visibility"], "hidden");
+        assert!(json["rows"][0].get("visibility").is_none());
+        assert_eq!(json["hidden_columns"], serde_json::json!([2]));
+    }
+
+    #[test]
+    fn a_filter_in_force_tells_its_rows_from_hidden_ones() {
+        let rows = r#"<sheetData><row r="1" hidden="1"><c r="A1"><v>1</v></c></row>
+            <row r="2" hidden="1"><c r="A2"><v>2</v></c></row><row r="3"><c r="A3"><v>3</v></c></row>
+            <row r="4" hidden="1"><c r="A4"><v>4</v></c></row></sheetData>"#;
+        let states = |filter: &str| {
+            let table = sheet_table(&format!("{rows}{filter}"));
+            row_states(&table)
+                .into_iter()
+                .map(|r| r.1)
+                .collect::<Vec<_>>()
+        };
+        use RowVisibility::{Filtered, Hidden, Visible};
+        // The header row of the range is not filtered, nor is a row below it.
+        assert_eq!(
+            states(
+                r#"<autoFilter ref="A1:B3"><filterColumn colId="0"><filters><filter val="3"/></filters></filterColumn></autoFilter>"#
+            ),
+            [Hidden, Filtered, Visible, Hidden]
+        );
+        // The buttons alone filter nothing, nor does a filter of a view kept by another user.
+        for idle in [
+            r#"<autoFilter ref="A1:B3"/>"#,
+            r#"<autoFilter ref="A1:B3"><filterColumn colId="0" hiddenButton="1"/></autoFilter>"#,
+            r#"<customSheetViews><customSheetView guid="{0}"><autoFilter ref="A1:B3"><filterColumn colId="0"><top10 val="1"/></filterColumn></autoFilter></customSheetView></customSheetViews>"#,
+        ] {
+            assert_eq!(states(idle), [Hidden, Hidden, Visible, Hidden], "{idle}");
+        }
+    }
+
+    #[test]
+    fn a_table_s_filter_is_read_from_its_own_part() {
+        let sheet = worksheet(
+            r#"<sheetData><row r="1"><c r="A1"><v>1</v></c></row>
+               <row r="2" hidden="1"><c r="A2"><v>2</v></c></row></sheetData>"#,
+        );
+        let rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/table" Target="../tables/table1.xml"/></Relationships>"#;
+        let part = r#"<table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" id="1" ref="A1:A2"><autoFilter ref="A1:A2"><filterColumn colId="0"><customFilters><customFilter operator="lessThan" val="2"/></customFilters></filterColumn></autoFilter></table>"#;
+        let mut data = std::io::Cursor::new(create_minimal_xlsx_with_parts(
+            Some(
+                r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>"#,
+            ),
+            Some(rels),
+            None,
+            &sheet,
+        ));
+        let mut zip = zip::ZipWriter::new_append(&mut data).unwrap();
+        zip.start_file(
+            "xl/tables/table1.xml",
+            zip::write::SimpleFileOptions::default(),
+        )
+        .unwrap();
+        zip.write_all(part.as_bytes()).unwrap();
+        zip.finish().unwrap();
+        let data = data.into_inner();
+        let doc = XlsxParser::from_bytes(data).unwrap().parse().unwrap();
+        let Some(Block::Table(table)) = doc.sections[0].content.first() else {
+            panic!("no table")
+        };
+        assert_eq!(table.rows[1].visibility, RowVisibility::Filtered);
     }
 
     fn row_texts(table: &Table) -> Vec<Vec<String>> {

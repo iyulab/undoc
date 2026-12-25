@@ -3,7 +3,7 @@
 
 use super::XlsParser;
 use crate::error::Error;
-use crate::model::Block;
+use crate::model::{Block, RowVisibility};
 use crate::officeart::tests::{fbse, fopt, png_blip};
 
 pub(super) fn rec(out: &mut Vec<u8>, kind: u16, data: &[u8]) {
@@ -56,6 +56,12 @@ enum C {
     Rich(u16, u16, &'static str),
     /// A chart embedded in the sheet: a substream of its own, BOF to EOF.
     EmbeddedChart,
+    /// A `ROW` record: the row, and the byte its `fDyZero` is in.
+    Row(u16, u8),
+    /// A `COLINFO` record: the first and last column, and its flags.
+    Columns(u16, u16, u8),
+    /// The sheet has a filter in force.
+    FilterMode,
 }
 
 struct Sheet {
@@ -124,6 +130,8 @@ struct Book {
     biff_version: Option<u16>,
     /// `hsState` of the sheets, in order; 0 past its end.
     states: Vec<u8>,
+    /// The ranges the sheets' filters cover: `(sheet counted from 1, first row, last row)`.
+    filters: Vec<(u16, u16, u16)>,
 }
 
 fn build(book: Book) -> Vec<u8> {
@@ -156,6 +164,13 @@ fn build(book: Book) -> Vec<u8> {
         d.extend(name.iter().map(|&u| u as u8));
         patch_at.push(globals.len() + 4);
         rec(&mut globals, 0x0085, &d);
+    }
+    for (sheet, first, last) in &book.filters {
+        let mut d = vec![0x20, 0, 0, 1, 11, 0, 0, 0]; // built in; one character; 11 bytes of formula
+        d.extend(sheet.to_le_bytes());
+        d.extend([0, 0, 0, 0, 0, 0x0D, 0x3B, 0, 0]);
+        d.extend([*first, *last, 0, 1].iter().flat_map(|v| v.to_le_bytes()));
+        rec(&mut globals, 0x0018, &d);
     }
     let mut sst = Vec::new();
     sst.extend((book.strings.len() as u32).to_le_bytes());
@@ -262,6 +277,20 @@ fn build(book: Book) -> Vec<u8> {
                     rec(&mut stream, 0x1002, &[0u8; 16]); // CHART
                     rec(&mut stream, 0x000A, &[]);
                 }
+                C::Row(row, flags) => {
+                    let mut d = row.to_le_bytes().to_vec();
+                    d.extend([0, 0, 1, 0, 0xFF, 0, 0, 0, 0, 0, *flags, 1, 0x0F, 0]);
+                    rec(&mut stream, 0x0208, &d);
+                }
+                C::Columns(first, last, flags) => {
+                    let mut d: Vec<u8> = [*first, *last, 0x0900, 0x0F]
+                        .iter()
+                        .flat_map(|v| v.to_le_bytes())
+                        .collect();
+                    d.extend([*flags, 0, 0, 0]);
+                    rec(&mut stream, 0x007D, &d);
+                }
+                C::FilterMode => rec(&mut stream, 0x009B, &[]),
                 C::Merge(top, bottom, left, right) => merges.push([*top, *bottom, *left, *right]),
                 C::Link(r, col, url) => {
                     let mut d: Vec<u8> = [*r, *r, *col, *col]
@@ -796,4 +825,89 @@ fn hidden_sheets_are_marked() {
             Visibility::VeryHidden
         ]
     );
+}
+
+/// The table of a sheet, and each of its rows' number and visibility.
+fn row_states(
+    doc: &crate::Document,
+    sheet: usize,
+) -> (&crate::model::Table, Vec<(u32, RowVisibility)>) {
+    let Some(Block::Table(table)) = doc.sections[sheet].content.first() else {
+        panic!("no table")
+    };
+    let rows = table.rows.iter();
+    let rows = rows.map(|r| (r.sheet_row.unwrap(), r.visibility)).collect();
+    (table, rows)
+}
+
+#[test]
+fn hidden_rows_and_columns_are_marked_and_kept() {
+    let doc = parse(Book {
+        strings: vec!["a", "b", "c"],
+        sheets: vec![Sheet {
+            name: "S",
+            kind: 0,
+            cells: vec![
+                C::Columns(1, 1, 1),
+                C::Columns(2, 2, 0),
+                C::Columns(3, 255, 1),
+                C::Row(0, 0),
+                // Folded away in an outline, and only folded: the collapsed flag is another bit.
+                C::Row(1, 0x21),
+                C::Row(2, 0x10),
+                C::Sst(0, 0, 0),
+                C::Sst(0, 2, 2),
+                C::Sst(1, 1, 1),
+                C::Sst(2, 0, 0),
+                C::Row(4, 0x20),
+                C::Comment(4, 0, 8, "on an empty cell"),
+            ],
+        }],
+        ..Default::default()
+    })
+    .unwrap();
+    let (table, rows) = row_states(&doc, 0);
+    use RowVisibility::{Hidden, Visible};
+    assert_eq!(rows, [(1, Visible), (2, Hidden), (3, Visible), (5, Hidden)]);
+    assert_eq!(table.rows[1].cells[1].plain_text(), "b");
+    // Columns past the table's last are none of its.
+    assert_eq!(table.hidden_columns, [2]);
+}
+
+#[test]
+fn a_filter_in_force_tells_its_rows_from_hidden_ones() {
+    let cells = |filtered: bool| {
+        let mut cells = vec![C::Row(1, 0x20), C::Row(3, 0x20)];
+        cells.extend((0..4).map(|row| C::Sst(row, 0, 0)));
+        cells.extend(filtered.then_some(C::FilterMode));
+        cells
+    };
+    let sheet = |name, kind, filtered| Sheet {
+        name,
+        kind,
+        cells: cells(filtered),
+    };
+    let doc = parse(Book {
+        strings: vec!["a"],
+        // Names count the chart sheet, which has no table.
+        sheets: vec![
+            sheet("Chart", 2, false),
+            sheet("On", 0, true),
+            sheet("Off", 0, false),
+        ],
+        filters: vec![(2, 0, 2), (3, 0, 2)],
+        ..Default::default()
+    })
+    .unwrap();
+    use RowVisibility::{Filtered, Hidden, Visible};
+    let states = |sheet| {
+        row_states(&doc, sheet)
+            .1
+            .into_iter()
+            .map(|r| r.1)
+            .collect::<Vec<_>>()
+    };
+    // The last row is below the filter's range.
+    assert_eq!(states(0), [Visible, Filtered, Visible, Hidden]);
+    assert_eq!(states(1), [Visible, Hidden, Visible, Hidden]);
 }
