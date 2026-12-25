@@ -16,7 +16,7 @@ use std::path::Path;
 
 use super::shared_strings::SharedStrings;
 use super::styles::Styles;
-use crate::cell_number::NumberKind;
+use crate::cell_number::NumberFormat;
 
 /// Sheet info from workbook.xml.
 #[derive(Debug, Clone)]
@@ -493,6 +493,8 @@ impl XlsxParser {
         let mut current_cell_style: Option<usize> = None;
         let mut current_cell_vm: Option<u32> = None;
         let mut current_cell_value = String::new();
+        // A formula, and the value that was calculated for it, if the file keeps one.
+        let (mut has_formula, mut has_value) = (false, false);
 
         loop {
             match reader.read_event_into(&mut buf) {
@@ -512,6 +514,7 @@ impl XlsxParser {
                         }
                         "c" if in_row => {
                             in_cell = true;
+                            (has_formula, has_value) = (false, false);
                             current_cell_type = None;
                             current_cell_ref = None;
                             current_cell_style = None;
@@ -527,7 +530,9 @@ impl XlsxParser {
                         }
                         "v" if in_cell => {
                             in_value = true;
+                            has_value = true;
                         }
+                        "f" if in_cell => has_formula = true,
                         "t" if in_cell => {
                             // Inline string
                             in_value = true;
@@ -575,6 +580,9 @@ impl XlsxParser {
 
                             current_cell_ref = None;
                         }
+                        "v" if in_cell => has_value = true,
+                        // A formula shared with another cell, which writes it.
+                        "f" if in_cell => has_formula = true,
                         _ => {}
                     }
                 }
@@ -615,6 +623,11 @@ impl XlsxParser {
                             current_cell_type.as_deref(),
                             rich_value_images,
                         );
+                        // An empty value is one only of a formula whose result is text.
+                        let calculated = has_value
+                            && (!cell_value.is_empty()
+                                || current_cell_type.as_deref() == Some("str"));
+                        cell.uncalculated = has_formula && !calculated;
 
                         sheet.place(
                             cell,
@@ -674,7 +687,7 @@ impl XlsxParser {
         current_cell_ref: Option<&str>,
         context: BuildSheetCellContext<'_>,
     ) -> Result<Cell> {
-        let value =
+        let (value, number) =
             self.resolve_cell_value(current_cell_value, current_cell_type, current_cell_style)?;
 
         let hyperlink_url = current_cell_ref
@@ -692,18 +705,19 @@ impl XlsxParser {
                 ..Default::default()
             }],
             is_header: context.is_header,
+            number,
             ..Cell::new()
         })
     }
 
-    /// Resolve a cell value based on its type and style.
+    /// A cell's text by its type and style, and the number the text shows.
     fn resolve_cell_value(
         &self,
         value: &str,
         cell_type: Option<&str>,
         style_index: Option<usize>,
-    ) -> Result<String> {
-        match cell_type {
+    ) -> Result<(String, Option<f64>)> {
+        let text = match cell_type {
             Some("s") => {
                 // Shared string index
                 if let Ok(idx) = value.parse::<usize>() {
@@ -735,19 +749,18 @@ impl XlsxParser {
             }
             _ => {
                 // Number or general: the format says what the number is.
-                let kind = style_index
-                    .map(|i| self.styles.number_kind(i))
-                    .unwrap_or(NumberKind::Number);
-                let written = value
-                    .parse::<f64>()
-                    .ok()
-                    .and_then(|number| kind.write(number, self.date1904));
-                if let Some(written) = written {
-                    return Ok(written);
-                }
-                Ok(value.to_string())
+                let format = style_index
+                    .map(|i| self.styles.number_format(i))
+                    .unwrap_or(NumberFormat::general());
+                let Some(number) = value.parse::<f64>().ok().filter(|n| n.is_finite()) else {
+                    return Ok((value.to_string(), None));
+                };
+                let (written, as_number) = format.write(number, self.date1904);
+                let text = written.unwrap_or_else(|| value.to_string());
+                return Ok((text, as_number.then_some(number)));
             }
-        }
+        };
+        text.map(|text| (text, None))
     }
 
     /// Parse `<hyperlinks>` section from worksheet XML and resolve URLs via sheet rels.
@@ -1804,16 +1817,19 @@ mod tests {
     }
 
     #[test]
-    fn test_parse_sheet_trims_formula_only_trailing_row() {
-        // The parser does not retain formula presence on the cell model: a formula-only
-        // cell with no computed <v> is content-empty. Under issue #6's fix it is therefore
-        // trimmed together with any other trailing content-empty row.
+    fn a_formula_without_a_result_is_marked() {
+        // Writers that do not calculate leave the result out. A formula shared with another cell
+        // has no text of its own, and one whose result is an empty text has an empty `v`.
         let parser = test_parser();
         let sheet_xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
             <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
                 <sheetData>
                     <row r="1">
                         <c r="A1"><f>SUM(B1:C1)</f></c>
+                        <c r="B1"><f>C1</f><v></v></c>
+                        <c r="C1"><f t="shared" si="0"/></c>
+                        <c r="D1" t="str"><f>""</f><v></v></c>
+                        <c r="E1"><f>1+1</f><v>2</v></c>
                     </row>
                 </sheetData>
             </worksheet>"#;
@@ -1828,7 +1844,17 @@ mod tests {
             )
             .unwrap();
 
-        assert_eq!(table.rows.len(), 0);
+        let cells = &table.rows[0].cells;
+        let marks: Vec<bool> = cells.iter().map(|c| c.uncalculated).collect();
+        assert_eq!(marks, [true, true, true, false, false]);
+        assert_eq!(cells[0].plain_text(), "");
+        assert_eq!(
+            (cells[4].plain_text().as_str(), cells[4].number),
+            ("2", Some(2.0))
+        );
+        let json = serde_json::to_value(&table).unwrap();
+        assert_eq!(json["rows"][0]["cells"][0]["uncalculated"], true);
+        assert!(json["rows"][0]["cells"][4].get("uncalculated").is_none());
     }
 
     #[test]

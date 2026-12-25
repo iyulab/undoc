@@ -69,6 +69,16 @@ pub struct Cell {
     /// after that text ([`Cell::text_with_comment`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub comment: Option<String>,
+
+    /// The number a worksheet cell holds, when it shows one. The cell's text is the number as the
+    /// sheet shows it: `3,500` for 3500, `007` for 7. A date and a time are not numbers here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub number: Option<f64>,
+
+    /// The cell holds a formula and the file no result for it: nobody has calculated the
+    /// workbook since it was written. The cell has no text.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub uncalculated: bool,
 }
 
 /// What a table was made from.
@@ -154,9 +164,9 @@ impl Cell {
         text
     }
 
-    /// Check if this cell is empty: it has no content and no comment.
+    /// Check if this cell is empty: it has no content, no comment and no formula left uncalculated.
     pub fn is_empty(&self) -> bool {
-        self.comment.is_none() && self.content.iter().all(|p| p.is_empty())
+        !self.uncalculated && self.comment.is_none() && self.content.iter().all(|p| p.is_empty())
     }
 
     /// Check if this cell spans multiple columns.

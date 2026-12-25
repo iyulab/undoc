@@ -839,6 +839,19 @@ shows it, and the commands report it on standard error. `RenderOptions::with_inc
 Text that only looks hidden -- white on white, too small to read, covered by a picture -- is written like
 any other.
 
+---
+
+## What a Worksheet Shows
+
+A number is written the way its cell shows it: 3500 under `#,##0` is `3,500`, 7 under `000` is `007`, 12345 under
+`#,##0" kg"` is `12,345 kg`. A date is written as `2026-03-01` and a time as `16:55`, whatever their format. Two things
+differ from the screen: digits a format would round off are kept (0.2534 under `0%` is `25.34%`), and a number under
+an exponent, a fraction or a format that shows nothing is written as stored.
+
+In the JSON, a cell that shows a number has the number itself as `number`, and `uncalculated` marks a cell whose
+formula has no result in the file. A table made from a chart (in a document or on a slide) has `"source": "chart"`,
+the chart's title as its `caption`, and an empty heading where the file names none.
+
 ## Feature Flags
 
 | Feature | Description | Default |

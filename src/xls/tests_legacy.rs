@@ -408,7 +408,7 @@ fn an_excel_4_worksheet_reads_from_its_bare_stream() {
         grid(&doc, 0),
         [
             vec!["Year", "Amount"],
-            vec!["2024-01-01", "7"],
+            vec!["2024-01-01", "7.00"],
             vec!["from a formula", "#ERROR:#DIV/0!"],
         ]
     );
@@ -436,7 +436,7 @@ fn a_format_index_before_biff5_is_only_a_position() {
         &[head(0, 0, 3), 45292.0f64.to_le_bytes().to_vec()].concat(),
     ));
     data.extend(record(EOF, &[]));
-    assert_eq!(grid(&parse(data).unwrap(), 0), [["45292"]]);
+    assert_eq!(grid(&parse(data).unwrap(), 0), [["45292.0"]]);
 }
 
 #[test]
@@ -454,7 +454,7 @@ fn an_excel_3_worksheet_reads_from_its_bare_stream() {
         ],
     );
     let doc = parse(data).unwrap();
-    assert_eq!(grid(&doc, 0), [vec!["Café"], vec!["2.5", "2024-01-02"]]);
+    assert_eq!(grid(&doc, 0), [vec!["Café"], vec!["2.50", "2024-01-02"]]);
 }
 
 /// BIFF2 cells carry three attribute bytes instead of an XF index; the second holds the
@@ -555,7 +555,7 @@ fn an_excel_4_workbook_lists_each_worksheet() {
     assert_eq!(names, [Some("First"), Some("Second")]);
     // The same cell, formatted by each sheet's own second format.
     assert_eq!(grid(&doc, 0), [["one", "2024-01-01"]]);
-    assert_eq!(grid(&doc, 1), [["two", "45292"]]);
+    assert_eq!(grid(&doc, 1), [["two", "45292.00"]]);
 }
 
 #[test]

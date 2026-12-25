@@ -67,6 +67,8 @@ mod drawing;
 pub mod error;
 // OfficeArt records: the pictures of Word and PowerPoint 97-2003 files.
 #[cfg(any(feature = "xlsx", feature = "xls"))]
+mod cell_format;
+#[cfg(any(feature = "xlsx", feature = "xls"))]
 mod cell_number;
 #[cfg(feature = "raster")]
 mod geometry;

@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use super::pictures::{self, DrawingGroup};
 use super::records::{self as rec, rk_value, Cursor, Record, Records};
-use crate::cell_number::NumberKind;
+use crate::cell_number::NumberFormat;
 use crate::codepage;
 use crate::detect::FormatType;
 use crate::error::{Error, Result};
@@ -89,7 +89,7 @@ struct Globals {
     /// Number format of each cell format (XF), by XF index.
     xf_formats: Vec<u16>,
     /// Number format strings declared by the stream, by format index.
-    formats: HashMap<u16, String>,
+    formats: HashMap<u16, NumberFormat>,
     /// The 1904 date system.
     date1904: bool,
     /// The code page of byte strings (BIFF2–BIFF7).
@@ -109,30 +109,44 @@ enum Fmt {
     Format(u16),
 }
 
+/// What a cell shows, and the number it shows when that is one.
+struct Value {
+    text: String,
+    number: Option<f64>,
+}
+
+impl From<String> for Value {
+    fn from(text: String) -> Self {
+        Self { text, number: None }
+    }
+}
+
 impl Globals {
-    fn kind(&self, fmt: Fmt) -> NumberKind {
+    fn number_format(&self, fmt: Fmt) -> &NumberFormat {
         let ifmt = match fmt {
             Fmt::Format(ifmt) => ifmt,
             Fmt::Xf(xf) => match self.xf_formats.get(xf as usize) {
                 Some(&ifmt) => ifmt,
-                None => return NumberKind::Number,
+                None => return NumberFormat::general(),
             },
         };
         // Built-in format numbers exist from BIFF5 on; before that every format a workbook
         // uses is written out in it, and the index is only its position.
         match self.formats.get(&ifmt) {
-            Some(code) => NumberKind::of_code(code),
-            None if self.biff >= Biff::V5 => NumberKind::of_builtin(ifmt as u32),
-            None => NumberKind::Number,
+            Some(format) => format,
+            None if self.biff >= Biff::V5 => NumberFormat::of_builtin(ifmt as u32),
+            None => NumberFormat::general(),
         }
     }
 
-    /// A number as what its cell's format says it is, otherwise the shortest decimal that
+    /// A number the way its cell's format has it written, otherwise the shortest decimal that
     /// reads back as the same value.
-    fn number(&self, value: f64, fmt: Fmt) -> String {
-        self.kind(fmt)
-            .write(value, self.date1904)
-            .unwrap_or_else(|| format!("{value}"))
+    fn number(&self, value: f64, fmt: Fmt) -> Value {
+        let (written, as_number) = self.number_format(fmt).write(value, self.date1904);
+        Value {
+            text: written.unwrap_or_else(|| format!("{value}")),
+            number: (as_number && value.is_finite()).then_some(value),
+        }
     }
 
     fn text(&self, bytes: &[u8]) -> String {
@@ -428,7 +442,12 @@ fn scan(stream: &[u8], offset: usize, biff: Biff, inherited: Option<u16>) -> Res
         .collect();
     globals.formats = formats
         .into_iter()
-        .map(|(index, code)| (index, code.resolve(globals.codepage)))
+        .map(|(index, code)| {
+            (
+                index,
+                NumberFormat::of_code(&code.resolve(globals.codepage)),
+            )
+        })
         .collect();
     Ok(globals)
 }
@@ -505,7 +524,7 @@ fn f64_le(c: &mut Cursor<'_>) -> Result<f64> {
 
 fn read_sheet(stream: &[u8], offset: usize, globals: &Globals) -> Result<crate::model::Table> {
     let biff = globals.biff;
-    let mut cells: BTreeMap<(u16, u16), String> = BTreeMap::new();
+    let mut cells: BTreeMap<(u16, u16), Value> = BTreeMap::new();
     let mut merges = Vec::new();
     let mut records = Records::new(stream, offset);
     match records.next().transpose()? {
@@ -555,7 +574,7 @@ fn read_sheet(stream: &[u8], offset: usize, globals: &Globals) -> Result<crate::
                         "Excel workbook: shared string index out of range: {index}"
                     ))
                 })?;
-                cells.insert((row, col), text);
+                cells.insert((row, col), text.into());
             }
             rec::LABEL | rec::RSTRING if biff >= Biff::V3 => {
                 let (row, col, _) = cell_head(&mut c, biff)?;
@@ -564,11 +583,11 @@ fn read_sheet(stream: &[u8], offset: usize, globals: &Globals) -> Result<crate::
                 } else {
                     globals.text(&c.byte_string16()?)
                 };
-                cells.insert((row, col), text);
+                cells.insert((row, col), text.into());
             }
             rec::LABEL_BIFF2 if biff == Biff::V2 => {
                 let (row, col, _) = cell_head(&mut c, biff)?;
-                cells.insert((row, col), globals.text(&c.byte_string8()?));
+                cells.insert((row, col), globals.text(&c.byte_string8()?).into());
             }
             rec::NUMBER if biff >= Biff::V3 => {
                 let (row, col, fmt) = cell_head(&mut c, biff)?;
@@ -609,10 +628,10 @@ fn read_sheet(stream: &[u8], offset: usize, globals: &Globals) -> Result<crate::
                     match value[0] {
                         0 => pending_string = Some((row, col)),
                         1 => {
-                            cells.insert((row, col), bool_text(value[2] != 0));
+                            cells.insert((row, col), bool_text(value[2] != 0).into());
                         }
                         2 => {
-                            cells.insert((row, col), error_text(value[2]));
+                            cells.insert((row, col), error_text(value[2]).into());
                         }
                         _ => {}
                     }
@@ -627,12 +646,12 @@ fn read_sheet(stream: &[u8], offset: usize, globals: &Globals) -> Result<crate::
                     } else {
                         globals.text(&c.byte_string16()?)
                     };
-                    cells.insert(at, text);
+                    cells.insert(at, text.into());
                 }
             }
             rec::STRING_BIFF2 if biff == Biff::V2 => {
                 if let Some(at) = pending_string.take() {
-                    cells.insert(at, globals.text(&c.byte_string8()?));
+                    cells.insert(at, globals.text(&c.byte_string8()?).into());
                 }
             }
             rec::BOOLERR | rec::BOOLERR_BIFF2
@@ -646,7 +665,8 @@ fn read_sheet(stream: &[u8], offset: usize, globals: &Globals) -> Result<crate::
                         error_text(value)
                     } else {
                         bool_text(value != 0)
-                    },
+                    }
+                    .into(),
                 );
             }
             // `fDyZero` ([MS-XLS] `Row`). A row or a column whose record cannot be read is a
@@ -736,7 +756,7 @@ fn read_sheet(stream: &[u8], offset: usize, globals: &Globals) -> Result<crate::
 
     let mut builder = SheetTableBuilder::new(merges, comments, unshown);
     let mut current_row = None;
-    for ((row, col), text) in cells {
+    for ((row, col), Value { text, number }) in cells {
         if current_row != Some(row) {
             builder.start_row(Some(row as u32 + 1));
             current_row = Some(row);
@@ -750,6 +770,7 @@ fn read_sheet(stream: &[u8], offset: usize, globals: &Globals) -> Result<crate::
                 ..Default::default()
             }],
             is_header: builder.in_first_row(),
+            number,
             ..Cell::new()
         };
         builder.place(cell, Some((col as u32, row as u32 + 1)));

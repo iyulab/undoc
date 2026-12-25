@@ -16,6 +16,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   every output.
   A file marks a filtered row like one hidden by hand, so any hidden row under a filter in force is said to be
   `filtered`. Workbooks older than Excel 97 say `hidden` for both.
+- **A worksheet cell that shows a number has the number itself beside its text**: `Cell::number` in the model, `number`
+  in the JSON. Dates and times have none.
+- **A formula the file has no result for is marked**: `Cell::uncalculated`, `uncalculated` in the JSON. Writers that do
+  not calculate leave the result out, and the cell read as an empty one. A row of such cells at the end of a sheet is
+  now a row of the table. `.xlsx`.
+- **A table made from a chart says so**: `Table::source`, `"source": "chart"` in the JSON. `.docx` and `.pptx`.
+
+### Changed
+
+- **A number in a worksheet is written the way its cell shows it.** The thousands separator, padding zeros, a currency,
+  a unit or other text in the format, and the sign its sections give a negative number were left out: 3500 under
+  `#,##0` is `3,500`, 7 under `000` is `007`, 12345 under `#,##0" kg"` is `12,345 kg`, -3 under `#,##0;(#,##0)` is
+  `(3)`, 0.4 under `0.0%` is `40.0%`. Digits a format would round off are still kept: 1234.56 under `#,##0` is
+  `1,234.56`. So a format that shows thousands or millions moves the point: 1234567 under `#,##0,` is `1,234.567`. An
+  exponent, a fraction and a format that shows nothing leave the number as stored. `.xlsx` and `.xls`.
+- **A chart's title is the caption of its table** (`Table::caption`), written above the table in Markdown and text. It
+  was put in the table's first heading.
+
+### Fixed
+
+- **A chart's table has no words the file has not.** Its first heading was `Category`, and a series without a name was
+  `Series 1`. The first heading is now the title of the category axis, and where the file names nothing it is empty.
+- **The title of a chart's axis is not taken for the chart's title.**
 
 ## [0.34.0] - 2026-12-24
 

@@ -2,13 +2,13 @@
 
 use std::collections::HashMap;
 
-use crate::cell_number::NumberKind;
+use crate::cell_number::NumberFormat;
 
 /// Styles information parsed from xl/styles.xml.
 #[derive(Debug, Default)]
 pub struct Styles {
-    /// Custom number formats: numFmtId -> formatCode
-    num_fmts: HashMap<u32, String>,
+    /// Custom number formats by numFmtId
+    num_fmts: HashMap<u32, NumberFormat>,
     /// Cell style formats: style index -> numFmtId
     cell_xfs: Vec<u32>,
 }
@@ -62,7 +62,9 @@ impl Styles {
                                 }
                             }
                             if let Some(id) = num_fmt_id {
-                                styles.num_fmts.insert(id, format_code);
+                                styles
+                                    .num_fmts
+                                    .insert(id, NumberFormat::of_code(&format_code));
                             }
                         }
                         "xf" if in_cell_xfs => {
@@ -95,14 +97,14 @@ impl Styles {
         styles
     }
 
-    /// What the cells of a style index hold.
-    pub fn number_kind(&self, style_index: usize) -> NumberKind {
+    /// The number format of the cells of a style index.
+    pub fn number_format(&self, style_index: usize) -> &NumberFormat {
         let Some(&id) = self.cell_xfs.get(style_index) else {
-            return NumberKind::Number;
+            return NumberFormat::general();
         };
         match self.num_fmts.get(&id) {
-            Some(code) => NumberKind::of_code(code),
-            None => NumberKind::of_builtin(id),
+            Some(format) => format,
+            None => NumberFormat::of_builtin(id),
         }
     }
 }

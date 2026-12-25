@@ -1,29 +1,89 @@
 //! What a worksheet's number format says a stored number is — shared by the spreadsheet readers.
 //!
-//! A workbook stores a date, a time and a percentage as plain numbers; only the cell's number
-//! format (ECMA-376 Part 1, 18.8.30 and 18.8.31) tells them from any other. A number is written
-//! here as what it is, in one form whatever the format's order and separators: a date as
-//! `2026-03-01`, a time of day on the 24-hour clock as `16:55`, an elapsed time as `26:30`, a
-//! percentage as `25%`. Everything else is left as stored.
+//! A workbook stores a date, a time and an amount of money as plain numbers; only the cell's
+//! number format (ECMA-376 Part 1, 18.8.30 and 18.8.31) tells them from any other. A date or a
+//! time is written here as what it is, in one form whatever the format's order and separators: a
+//! date as `2026-03-01`, a time of day on the 24-hour clock as `16:55`, an elapsed time as
+//! `26:30`. Any other number is written the way its format shows it ([`crate::cell_format`]).
+
+use std::sync::OnceLock;
+
+use crate::cell_format::CellFormat;
+
+/// The number format of a cell.
+#[derive(Debug, Clone)]
+pub(crate) struct NumberFormat {
+    kind: NumberKind,
+    code: CellFormat,
+}
+
+impl NumberFormat {
+    pub(crate) fn of_code(code: &str) -> Self {
+        Self {
+            kind: NumberKind::of_code(code),
+            code: CellFormat::read(code),
+        }
+    }
+
+    /// A built-in format, which a workbook need not write out.
+    pub(crate) fn of_builtin(id: u32) -> &'static Self {
+        static FORMATS: OnceLock<Vec<NumberFormat>> = OnceLock::new();
+        let formats = FORMATS.get_or_init(|| (0..=58).map(Self::builtin).collect());
+        formats.get(id as usize).unwrap_or(&formats[0])
+    }
+
+    pub(crate) fn general() -> &'static Self {
+        Self::of_builtin(0)
+    }
+
+    fn builtin(id: u32) -> Self {
+        // The currency formats leave the currency to the reader's language, so it is not known
+        // here.
+        let code = match id {
+            1 => "0",
+            2 => "0.00",
+            3 => "#,##0",
+            4 => "#,##0.00",
+            5 | 6 | 37 | 38 => "#,##0;(#,##0)",
+            7 | 8 | 39 | 40 => "#,##0.00;(#,##0.00)",
+            9 => "0%",
+            10 => "0.00%",
+            41 | 42 => "#,##0;(#,##0);\"-\"",
+            43 | 44 => "#,##0.00;(#,##0.00);\"-\"",
+            _ => "",
+        };
+        Self {
+            kind: NumberKind::of_builtin(id),
+            code: CellFormat::read(code),
+        }
+    }
+
+    /// `value` as this format has it written, `None` where it is written as stored, and whether
+    /// what is written is a number, not a date or a time. `date1904` is the date system that
+    /// counts days from 1904 instead of 1900.
+    pub(crate) fn write(&self, value: f64, date1904: bool) -> (Option<String>, bool) {
+        match self.kind {
+            NumberKind::Number => (self.code.write(value), true),
+            kind => {
+                let written = kind.write(value, date1904);
+                let as_number = written.is_none();
+                (written, as_number)
+            }
+        }
+    }
+}
 
 /// What a number format shows a number as.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NumberKind {
-    /// A plain number, or text.
+    /// A number, or text.
     Number,
     /// A date, with or without a time.
     Date,
     /// A time of day. `decimals` is how many digits of a second's fraction it shows.
-    Time {
-        seconds: bool,
-        decimals: u32,
-    },
+    Time { seconds: bool, decimals: u32 },
     /// An amount of time, which may be more than a day (`[h]:mm`).
-    Elapsed {
-        seconds: bool,
-        decimals: u32,
-    },
-    Percent,
+    Elapsed { seconds: bool, decimals: u32 },
 }
 
 impl NumberKind {
@@ -32,7 +92,6 @@ impl NumberKind {
     /// language, but a number of a day or more is a date in all of them.
     pub(crate) fn of_builtin(id: u32) -> Self {
         match id {
-            9 | 10 => Self::Percent,
             14..=17 | 22 | 27..=31 | 34..=36 | 50..=58 => Self::Date,
             18 | 20 | 32 => Self::Time {
                 seconds: false,
@@ -61,7 +120,7 @@ impl NumberKind {
     /// for an elapsed `[h]`, `[mm]` or `[ss]`.
     pub(crate) fn of_code(code: &str) -> Self {
         let (mut date, mut month, mut hour, mut second) = (false, false, false, false);
-        let (mut elapsed, mut percent, mut digits) = (false, false, false);
+        let (mut elapsed, mut digits) = (false, false);
         let mut decimals = 0;
         // Whether the last part read was seconds, and whether a point followed them.
         let (mut after_seconds, mut in_fraction) = (false, false);
@@ -96,7 +155,6 @@ impl NumberKind {
                     second = true;
                     after_seconds = true;
                 }
-                '%' => percent = true,
                 '0' | '#' | '?' => digits = true,
                 // `General` is a word, not parts.
                 'G' | 'g' if chars.as_str().to_ascii_lowercase().starts_with("eneral") => {
@@ -120,8 +178,6 @@ impl NumberKind {
         } else if month && !digits {
             // A month by itself: with no hours or seconds beside it, `m` is not minutes.
             Self::Date
-        } else if percent {
-            Self::Percent
         } else {
             Self::Number
         }
@@ -151,7 +207,6 @@ impl NumberKind {
                 let ticks = ticks(value.abs(), decimals)?;
                 Some(format!("{sign}{}", clock(ticks, seconds, decimals)))
             }
-            Self::Percent => Some(percent(value)),
         }
     }
 }
@@ -191,17 +246,6 @@ fn clock(ticks: u64, seconds: bool, decimals: u32) -> String {
         }
     }
     out
-}
-
-/// `value` as a percentage, no digit of it lost: the decimal point moves, nothing is multiplied.
-fn percent(value: f64) -> String {
-    let scientific = format!("{value:e}");
-    let shifted = scientific
-        .split_once('e')
-        .and_then(|(digits, exponent)| Some((digits, exponent.parse::<i32>().ok()? + 2)))
-        .and_then(|(digits, exponent)| format!("{digits}e{exponent}").parse::<f64>().ok())
-        .unwrap_or(value * 100.0);
-    format!("{shifted}%")
 }
 
 /// A serial day number of the 1900 date system as an ISO 8601 date, with its time if it has one.
@@ -273,7 +317,7 @@ mod tests {
     use super::*;
 
     fn shown(code: &str, value: f64) -> Option<String> {
-        NumberKind::of_code(code).write(value, false)
+        NumberFormat::of_code(code).write(value, false).0
     }
 
     #[test]
@@ -308,15 +352,6 @@ mod tests {
     }
 
     #[test]
-    fn a_percentage_keeps_its_unit_and_its_digits() {
-        assert_eq!(shown("0%", 0.25).as_deref(), Some("25%"));
-        assert_eq!(shown("0.00%", 0.07).as_deref(), Some("7%"));
-        assert_eq!(shown("0%", 0.2534).as_deref(), Some("25.34%"));
-        assert_eq!(shown("0%", 0.0).as_deref(), Some("0%"));
-        assert_eq!(shown("0%", -1.5).as_deref(), Some("-150%"));
-    }
-
-    #[test]
     fn a_date_is_written_as_a_date() {
         for (code, value, want) in [
             ("yyyy-mm-dd", 44197.0, "2021-01-01"),
@@ -340,34 +375,40 @@ mod tests {
     }
 
     #[test]
-    fn a_number_is_left_as_stored() {
-        for code in [
-            "General",
-            "0.00",
-            "#,##0",
-            "\"$\"#,##0.00",
-            "0 \"days\"",
-            "0\\d",
-            "#,##0_d",
-            "[Red]0.0",
-            "[>100]0;0",
-            "0.00E+00",
-            "@",
-            "",
+    fn a_number_is_not_taken_for_a_date() {
+        for (code, want) in [
+            ("0.00", "45000.50"),
+            ("\"$\"#,##0.00", "$45,000.50"),
+            ("0 \"days\"", "45000.5 days"),
+            ("0\\d", "45000.5d"),
+            ("#,##0_d", "45,000.5"),
+            ("[Red]0.0", "45000.5"),
+            ("[>100]0;0", "45000.5"),
         ] {
+            assert_eq!(shown(code, 45_000.5).as_deref(), Some(want), "{code}");
+        }
+        for code in ["General", "0.00E+00", "@", ""] {
             assert_eq!(shown(code, 45_000.5), None, "{code}");
         }
+        let as_number = |code, value| NumberFormat::of_code(code).write(value, false).1;
+        assert!(as_number("0%", 0.5));
+        assert!(!as_number("h:mm", 0.5));
+        // A date before the first one is written as the number it is stored as.
+        assert!(as_number("yyyy-mm-dd", -1.0));
     }
 
     #[test]
     fn built_in_formats_are_known_by_number() {
-        let shown = |id, value| NumberKind::of_builtin(id).write(value, false);
+        let shown = |id, value| NumberFormat::of_builtin(id).write(value, false).0;
         assert_eq!(shown(14, 44197.0).as_deref(), Some("2021-01-01"));
         assert_eq!(shown(20, 0.375).as_deref(), Some("09:00"));
         assert_eq!(shown(31, 44197.0).as_deref(), Some("2021-01-01"));
         assert_eq!(shown(46, 1.5).as_deref(), Some("36:00:00"));
-        assert_eq!(shown(10, 0.5).as_deref(), Some("50%"));
+        assert_eq!(shown(10, 0.5).as_deref(), Some("50.00%"));
+        assert_eq!(shown(3, 3500.0).as_deref(), Some("3,500"));
+        assert_eq!(shown(37, -3.0).as_deref(), Some("(3)"));
+        assert_eq!(shown(41, 0.0).as_deref(), Some("-"));
         assert_eq!(shown(0, 0.5), None);
-        assert_eq!(shown(2, 0.5), None);
+        assert_eq!(shown(2, 0.5).as_deref(), Some("0.50"));
     }
 }
