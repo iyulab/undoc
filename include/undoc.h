@@ -141,7 +141,7 @@ char* undoc_to_markdown(const UndocDocument* doc, int flags);
  *     "cleanup_preset": "none" | "minimal" | "standard" | "aggressive", "refine": bool,
  *     "revision_handling": "accept_all" | "reject_all" | "show_markup",
  *     "strip_redundant_emphasis_in_headings": bool, "emit_page_breaks": bool,
- *     "include_headers_footers": bool, "include_hidden": bool,
+ *     "include_headers_footers": bool, "include_comments": bool, "include_hidden": bool,
  *     "callout_blockquote": bool,
  *     "section_markers": "none" | "comment" }
  *

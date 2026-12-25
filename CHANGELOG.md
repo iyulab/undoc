@@ -5,6 +5,28 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **Comments on a Word document's text are read.** Each is a note where the commented text ends, with who wrote it:
+  `Due Friday[^c0]` and `[^c0]: Comment by Reviewer: Which Friday?`; `Block::Note` has a `comment` for one, in the
+  JSON too. They were left out without a word. `.docx`; those of a `.doc` are not read yet.
+- **Comments on a slide are read**, with who wrote each: `Section::comments`, and a `> **Comments:**` list after the slide.
+  Replies follow the comment they answer. Both the comments of ECMA-376 and the threaded ones later versions write.
+  `.pptx`; those of a `.ppt` are not read yet.
+- `RenderOptions::include_comments` (on by default), `--no-comments`, `include_comments` in the C ABI, C# and Python:
+  leave comments out, those of a worksheet's cells and of slides too.
+
+### Changed
+
+- `Block::Note` has a new field, `comment`. A `match` that names its fields needs `..`.
+
+### Fixed
+
+- The paragraphs and lines of a footnote or an endnote are set apart by a space. Two paragraphs ran together as one word.
+  `.docx`.
+
 ## [0.37.0] - 2026-12-26
 
 ### Added

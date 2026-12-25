@@ -270,6 +270,7 @@ undoc convert presentation.pptx --section-markers
 | `--section-markers` | Insert `<!-- slide/sheet N: Name -->` markers (PPTX/XLSX) | false |
 | `--emit-page-breaks` | Emit `---` for hard page breaks | false |
 | `--include-headers-footers` | Include section headers/footers as blockquotes | false |
+| `--no-comments` | Leave out comments | false |
 | `--include-hidden` | Write [hidden text, shapes, sheets and slides](#what-a-document-hides) too | false |
 | `--lossless` | Enable both `--emit-page-breaks` and `--include-headers-footers` | false |
 | `-q, --quiet` | Suppress progress output | false |
@@ -316,6 +317,7 @@ undoc markdown document.docx --lossless -o output.md
 | `--section-markers` | Insert `<!-- slide/sheet N: Name -->` markers (PPTX/XLSX) | false |
 | `--emit-page-breaks` | Emit `---` for hard page breaks | false |
 | `--include-headers-footers` | Include section headers/footers as blockquotes | false |
+| `--no-comments` | Leave out comments | false |
 | `--include-hidden` | Write [hidden text, shapes, sheets and slides](#what-a-document-hides) too | false |
 | `--lossless` | Enable both `--emit-page-breaks` and `--include-headers-footers` | false |
 
@@ -779,6 +781,7 @@ Structured Markdown with preserved formatting:
 - **Hyperlinks**: Preserved as Markdown links (DOCX, XLSX, PPTX)
 - **Images**: Linked image references from document drawings
 - **Footnotes**: Markdown reference-style (`[^N]` / `[^N]: text`)
+- **Comments**: On a document's text as footnotes, `[^c1]: Comment by ...: ...`; on a cell after its text; on a slide after it, under `Comments:` (`--no-comments` leaves them out)
 - **Headers/Footers**: Rendered as blockquotes (opt-in via `--include-headers-footers`)
 
 ### Plain Text
@@ -833,7 +836,7 @@ shows it, and the commands report it on standard error. `RenderOptions::with_inc
 | Hidden rows and columns | -- | **written**: filters and outlines hide them too; in the JSON a `visibility` of the row, `hidden` or `filtered`, and the table's `hidden_columns` | -- |
 | Hidden shapes and pictures | left out, counted in `.docx` (not charts); **written** in `.doc` | left out, counted in `.xlsx` (pictures; text in shapes is not read) | left out, counted in `.pptx`; **written** in `.ppt` |
 | Deleted text of tracked changes | left out unless `RevisionHandling` asks for it; not counted | -- | -- |
-| Comments | not read | **written**, after the text of their cell; in the JSON a `comment` of the cell, apart from its text, and not in CSV | not read |
+| Comments | **written** in `.docx`, as footnotes; in the JSON a `Note` with a `comment`; not read in `.doc` | **written**, after the text of their cell; in the JSON a `comment` of the cell, apart from its text, and not in CSV | **written** in `.pptx`, after the slide; in the JSON the `comments` of the slide; not read in `.ppt` |
 | Speaker notes | -- | -- | **written** |
 
 Text that only looks hidden -- white on white, too small to read, covered by a picture -- is written like

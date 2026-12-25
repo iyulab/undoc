@@ -135,6 +135,10 @@ enum Commands {
         #[arg(long)]
         include_headers_footers: bool,
 
+        /// Leave out the comments people left on the document.
+        #[arg(long)]
+        no_comments: bool,
+
         /// Shortcut: enable both `--emit-page-breaks` and
         /// `--include-headers-footers` (i.e. `RenderOptions::lossless()`).
         #[arg(long)]
@@ -192,6 +196,10 @@ enum Commands {
         #[arg(long)]
         include_headers_footers: bool,
 
+        /// Leave out the comments people left on the document.
+        #[arg(long)]
+        no_comments: bool,
+
         /// Shortcut: enable both `--emit-page-breaks` and
         /// `--include-headers-footers` (i.e. `RenderOptions::lossless()`).
         #[arg(long)]
@@ -225,6 +233,10 @@ enum Commands {
         /// effect since plain text output is not markdown.
         #[arg(long)]
         refine: bool,
+
+        /// Leave out the comments people left on the document.
+        #[arg(long)]
+        no_comments: bool,
 
         /// Write hidden content too: hidden text, hidden sheets and hidden slides. Left out by
         /// default, as the application that opens the document does, and reported.
@@ -396,6 +408,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 quiet: false,
                 emit_page_breaks: false,
                 include_headers_footers: false,
+                no_comments: false,
                 lossless: false,
                 section_markers: false,
                 include_hidden: cli.include_hidden,
@@ -420,6 +433,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             quiet,
             emit_page_breaks,
             include_headers_footers,
+            no_comments,
             lossless,
             section_markers,
             include_hidden,
@@ -451,6 +465,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 quiet,
                 emit_page_breaks,
                 include_headers_footers,
+                no_comments,
                 lossless,
                 section_markers,
                 include_hidden,
@@ -467,6 +482,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             max_heading,
             emit_page_breaks,
             include_headers_footers,
+            no_comments,
             lossless,
             section_markers,
             include_hidden,
@@ -489,6 +505,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 .with_table_fallback(table_mode.into())
                 .with_max_heading(max_heading)
                 .with_include_hidden(include_hidden)
+                .with_include_comments(!no_comments)
                 .with_heading_config(heading_config);
 
             if section_markers {
@@ -524,6 +541,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             output,
             cleanup,
             refine,
+            no_comments,
             include_hidden,
         } => {
             let pb = create_spinner("Parsing document...");
@@ -538,6 +556,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             let heading_config = HeadingConfig::default().with_default_style_mapping();
             let mut options = RenderOptions::new()
                 .with_include_hidden(include_hidden)
+                .with_include_comments(!no_comments)
                 .with_heading_config(heading_config);
             if let Some(mode) = cleanup {
                 if let Some(preset) = mode.to_preset() {
@@ -707,6 +726,7 @@ struct ConvertParams<'a> {
     quiet: bool,
     emit_page_breaks: bool,
     include_headers_footers: bool,
+    no_comments: bool,
     lossless: bool,
     section_markers: bool,
     include_hidden: bool,
@@ -737,6 +757,7 @@ fn run_convert(p: ConvertParams<'_>) -> Result<(), Box<dyn std::error::Error>> {
     let mut options = base
         .with_frontmatter(true)
         .with_include_hidden(p.include_hidden)
+        .with_include_comments(!p.no_comments)
         .with_heading_config(heading_config);
     if p.no_images {
         // The files are not written, so the references must not be rendered either --

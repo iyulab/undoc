@@ -244,6 +244,7 @@ class Undoc:
         strip_redundant_emphasis_in_headings: bool = True,
         emit_page_breaks: bool = False,
         include_headers_footers: bool = False,
+        include_comments: bool = True,
         include_hidden: bool = False,
         callout_blockquote: bool = False,
         section_markers: str = "none",
@@ -281,6 +282,9 @@ class Undoc:
                 a whole heading or header cell
             emit_page_breaks: Write ``---`` for hard page breaks
             include_headers_footers: Render DOCX headers and footers
+            include_comments: Write the comments people left on the document: on
+                a Word document's text as footnotes, on a worksheet's cell after
+                its text
             include_hidden: Render hidden text, sheets and slides like the rest;
                 by default they are left out, and :attr:`hidden_content` says
                 how much that was
@@ -311,6 +315,7 @@ class Undoc:
             "strip_redundant_emphasis_in_headings": strip_redundant_emphasis_in_headings,
             "emit_page_breaks": emit_page_breaks,
             "include_headers_footers": include_headers_footers,
+            "include_comments": include_comments,
             "include_hidden": include_hidden,
             "callout_blockquote": callout_blockquote,
             "section_markers": section_markers,

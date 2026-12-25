@@ -178,6 +178,11 @@ pub struct RenderOptions {
     /// page-chrome and add noise to LLM training data.
     pub include_headers_footers: bool,
 
+    /// Whether to write the comments people left on the document. A comment on a Word document's
+    /// text is written as a footnote is, `[^c1]: Comment by ...: ...`; one on a worksheet's cell
+    /// after the cell's text; one on a slide after the slide. On by default. JSON always has them.
+    pub include_comments: bool,
+
     /// Render hidden content -- hidden text, and hidden sheets and slides -- like the rest.
     /// Off by default: what a document does not show is left out, and
     /// [`Document::hidden_content`](crate::model::Document::hidden_content) says how much that
@@ -246,6 +251,7 @@ impl Default for RenderOptions {
             strip_redundant_emphasis_in_headings: true,
             emit_page_breaks: false,
             include_headers_footers: false,
+            include_comments: true,
             include_hidden: false,
             callout_blockquote: false,
             section_markers: SectionMarkerStyle::None,
@@ -332,13 +338,28 @@ impl RenderOptions {
         self
     }
 
-    /// Whether a run is part of the text under [`Self::revision_handling`].
+    /// Whether a run is part of the text under [`Self::revision_handling`] and
+    /// [`Self::include_comments`].
     pub(crate) fn shows_run(&self, run: &TextRun) -> bool {
         !matches!(
             (run.revision, &self.revision_handling),
             (RevisionType::Deleted, RevisionHandling::AcceptAll)
                 | (RevisionType::Inserted, RevisionHandling::RejectAll)
-        )
+        ) && (self.include_comments || !run.is_comment_reference())
+    }
+
+    /// The text of a cell with its comment, or without where comments are left out.
+    pub(crate) fn cell_text(&self, cell: &crate::model::Cell) -> String {
+        if self.include_comments {
+            cell.text_with_comment()
+        } else {
+            let texts: Vec<String> = cell
+                .content
+                .iter()
+                .map(|para| para.text_without_comments())
+                .collect();
+            texts.join("\n")
+        }
     }
 
     /// Set how to handle tracked changes (revisions).
@@ -373,6 +394,12 @@ impl RenderOptions {
     /// Toggle whether DOCX section headers/footers appear in the output.
     pub fn with_include_headers_footers(mut self, enabled: bool) -> Self {
         self.include_headers_footers = enabled;
+        self
+    }
+
+    /// Toggle whether comments appear in the output.
+    pub fn with_include_comments(mut self, enabled: bool) -> Self {
+        self.include_comments = enabled;
         self
     }
 

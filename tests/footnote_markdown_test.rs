@@ -97,7 +97,7 @@ fn a_footnote_is_a_reference_and_a_definition() {
         .content
         .iter()
         .filter_map(|block| match block {
-            Block::Note { label, content } => Some((label.clone(), content.len())),
+            Block::Note { label, content, .. } => Some((label.clone(), content.len())),
             _ => None,
         })
         .collect();

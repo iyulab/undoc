@@ -202,7 +202,7 @@ impl Section {
         self.content.retain_mut(|block| match block {
             Block::Paragraph(para) => keep_shown(para),
             Block::Table(table) => keep_shown_in(table),
-            Block::Note { label, content } => {
+            Block::Note { label, content, .. } => {
                 content.retain_mut(keep_shown);
                 !content.is_empty() && (shown.contains(label) || !hidden.contains(label))
             }

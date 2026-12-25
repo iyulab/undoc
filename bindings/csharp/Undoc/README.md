@@ -223,7 +223,7 @@ Every property reaches the native library and defaults to the library's own valu
 - `PreserveLineBreaks`, `IncludeEmptyParagraphs`, `ListMarker`
 - `Cleanup` - a `CleanupPreset`, or `null` for none (default)
 - `RevisionHandling` - `AcceptAll` (default), `RejectAll`, `ShowMarkup`
-- `StripRedundantEmphasisInHeadings`, `EmitPageBreaks`, `IncludeHeadersFooters`, `IncludeHidden`, `CalloutBlockquote`
+- `StripRedundantEmphasisInHeadings`, `EmitPageBreaks`, `IncludeHeadersFooters`, `IncludeComments` (default on), `IncludeHidden`, `CalloutBlockquote`
 - `SectionMarkers` - `None` or `Comment` (a comment before each slide or sheet)
 
 A value the library cannot honour throws `UndocException` with `UndocErrorKind.InvalidArgument`.

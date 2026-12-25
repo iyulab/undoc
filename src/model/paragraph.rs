@@ -233,7 +233,7 @@ pub struct TextRun {
     #[serde(default, skip_serializing_if = "is_default_revision")]
     pub revision: RevisionType,
 
-    /// The label of the footnote or endnote this run refers to, when it is a note reference.
+    /// The label of the footnote, endnote or comment this run refers to, when it is a note reference.
     /// A reference carries no text of its own; the note it refers to is the
     /// [`Block::Note`](crate::model::Block::Note) with the same label.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -260,6 +260,11 @@ impl TextRun {
             revision: RevisionType::None,
             note: None,
         }
+    }
+
+    /// Whether this run refers to a comment.
+    pub(crate) fn is_comment_reference(&self) -> bool {
+        self.note.as_ref().is_some_and(|n| n.starts_with('c'))
     }
 
     /// A reference to the footnote or endnote labelled `label`.
@@ -426,6 +431,15 @@ impl Paragraph {
     /// Get the plain text content: neither deleted nor hidden text is part of it.
     pub fn plain_text(&self) -> String {
         self.text_of(|run| run.revision != RevisionType::Deleted && !run.style.hidden)
+    }
+
+    /// The plain text without the references to comments.
+    pub(crate) fn text_without_comments(&self) -> String {
+        self.text_of(|run| {
+            run.revision != RevisionType::Deleted
+                && !run.style.hidden
+                && !run.is_comment_reference()
+        })
     }
 
     /// The plain text with the hidden text in it.

@@ -6,8 +6,8 @@ use crate::charts;
 use crate::container::OoxmlContainer;
 use crate::error::{Error, Result};
 use crate::model::{
-    Block, Cell, CellAlignment, Document, InlineImage, ListInfo, ListType, Metadata, Paragraph,
-    Resource, RevisionType, Row, Section, Table, TextAlignment, TextRun, TextStyle,
+    Block, Cell, CellAlignment, Comment, Document, InlineImage, ListInfo, ListType, Metadata,
+    Paragraph, Resource, RevisionType, Row, Section, Table, TextAlignment, TextRun, TextStyle,
     VerticalAlignment,
 };
 
@@ -27,6 +27,8 @@ pub struct DocxParser {
     footnotes: HashMap<String, Paragraph>,
     /// Endnote id → plain text content
     endnotes: HashMap<String, Paragraph>,
+    /// Comment id → its text and who wrote it
+    comments: HashMap<String, (Paragraph, Comment)>,
 }
 
 impl DocxParser {
@@ -76,6 +78,21 @@ impl DocxParser {
             None => HashMap::new(),
         };
 
+        // Parse comments — absent is OK, malformed bytes must surface.
+        let comments = match container.read_xml_optional("word/comments.xml")? {
+            Some(xml) => {
+                let mut authors = comment_authors(&xml);
+                parse_notes_xml(&xml, "w:comment", &styles)
+                    .into_iter()
+                    .map(|(id, text)| {
+                        let author = authors.remove(&id);
+                        (id, (text, Comment { author }))
+                    })
+                    .collect()
+            }
+            None => HashMap::new(),
+        };
+
         Ok(Self {
             container,
             styles,
@@ -83,6 +100,7 @@ impl DocxParser {
             relationships,
             footnotes,
             endnotes,
+            comments,
         })
     }
 
@@ -114,6 +132,7 @@ impl DocxParser {
             for id in ids {
                 if let Some(note) = self.footnotes.get(id) {
                     main_section.add_block(Block::Note {
+                        comment: None,
                         label: id.clone(),
                         content: vec![note.clone()],
                     });
@@ -132,11 +151,23 @@ impl DocxParser {
             for id in ids {
                 if let Some(note) = self.endnotes.get(id) {
                     main_section.add_block(Block::Note {
+                        comment: None,
                         label: format!("e{id}"),
                         content: vec![note.clone()],
                     });
                 }
             }
+        }
+
+        // Append the comments' text at end of section
+        let mut comments: Vec<_> = self.comments.iter().collect();
+        comments.sort_by_key(|(id, _)| (id.parse::<u64>().unwrap_or(u64::MAX), *id));
+        for (id, (text, comment)) in comments {
+            main_section.add_block(Block::Note {
+                label: format!("c{id}"),
+                content: vec![text.clone()],
+                comment: Some(comment.clone()),
+            });
         }
 
         // The page background picture (`w:background` with a VML fill) is drawn on every
@@ -1007,6 +1038,19 @@ impl DocxParser {
                                 // Only insert marker if this footnote has content
                                 if self.footnotes.contains_key(&id) {
                                     para.runs.push(note_reference(id, &current_style));
+                                }
+                            }
+                        }
+                    }
+                    // Comment reference handling: it stands where the commented text ends
+                    "w:commentReference" if in_run => {
+                        for attr in e.attributes().flatten() {
+                            if attr.key.as_ref() == "w:id" {
+                                let id = attr.value.to_string();
+                                // Only insert marker if this comment has content
+                                if self.comments.contains_key(&id) {
+                                    para.runs
+                                        .push(note_reference(format!("c{id}"), &current_style));
                                 }
                             }
                         }
@@ -2125,6 +2169,14 @@ impl NoteText {
         }
     }
 
+    fn end_paragraph(&mut self) {
+        if let Some(run) = self.0.runs.last_mut() {
+            if !run.text.ends_with(char::is_whitespace) {
+                run.text.push(' ');
+            }
+        }
+    }
+
     /// The text without the whitespace at its ends.
     fn trimmed(mut self) -> Paragraph {
         let runs = &mut self.0.runs;
@@ -2146,10 +2198,36 @@ impl NoteText {
     }
 }
 
-/// Parse footnotes.xml or endnotes.xml into a map of id → the note's text, one paragraph whose
+/// Who wrote each comment of comments.xml, by its id.
+fn comment_authors(xml: &str) -> HashMap<String, String> {
+    let mut authors = HashMap::new();
+    let mut reader = crate::decode::reader_for(xml);
+    let mut buf = Vec::new();
+    while let Ok(event) = reader.read_event_into(&mut buf) {
+        match event {
+            quick_xml::events::Event::Start(e) if e.name().as_ref() == "w:comment" => {
+                let attr = |name: &str| {
+                    let found = e.attributes().flatten().find(|a| a.key.as_ref() == name);
+                    found.map(|a| crate::decode::attr_value(&a).trim().to_string())
+                };
+                if let (Some(id), Some(author)) = (attr("w:id"), attr("w:author")) {
+                    if !author.is_empty() {
+                        authors.insert(id, author);
+                    }
+                }
+            }
+            quick_xml::events::Event::Eof => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+    authors
+}
+
+/// Parse footnotes.xml, endnotes.xml or comments.xml into a map of id → the note's text, one paragraph whose
 /// runs differ only in whether they are hidden.
 ///
-/// `note_tag` should be `"w:footnote"` or `"w:endnote"`.
+/// `note_tag` should be `"w:footnote"`, `"w:endnote"` or `"w:comment"`.
 /// Entries with `w:type="separator"` or `w:type="continuationSeparator"` are skipped.
 fn parse_notes_xml(xml: &str, note_tag: &str, styles: &StyleMap) -> HashMap<String, Paragraph> {
     let mut notes = HashMap::new();
@@ -2214,6 +2292,11 @@ fn parse_notes_xml(xml: &str, note_tag: &str, styles: &StyleMap) -> HashMap<Stri
                     current.push(symbol.encode_utf8(&mut [0; 4]), run_hidden.is_hidden());
                 }
             }
+            Ok(quick_xml::events::Event::Empty(ref e))
+                if in_note && removed == 0 && matches!(e.name().as_ref(), "w:br" | "w:cr") =>
+            {
+                current.push(" ", run_hidden.is_hidden());
+            }
             Ok(quick_xml::events::Event::Empty(ref e)) if in_note => {
                 run_hidden.property(styles, e);
             }
@@ -2252,6 +2335,8 @@ fn parse_notes_xml(xml: &str, note_tag: &str, styles: &StyleMap) -> HashMap<Stri
                     match e.name().as_ref() {
                         "w:t" => in_text = false,
                         "w:del" | "w:moveFrom" => removed = removed.saturating_sub(1),
+                        // The note is one paragraph; where one of its own ends is a space.
+                        "w:p" => current.end_paragraph(),
                         _ => {}
                     }
                 }
@@ -2445,6 +2530,7 @@ mod tests {
             relationships: crate::container::Relationships::default(),
             footnotes: HashMap::new(),
             endnotes: HashMap::new(),
+            comments: HashMap::new(),
         };
 
         let para = parser.parse_paragraph(xml).unwrap();
@@ -2479,6 +2565,7 @@ mod tests {
             relationships: crate::container::Relationships::default(),
             footnotes: HashMap::new(),
             endnotes: HashMap::new(),
+            comments: HashMap::new(),
         };
 
         let para = parser.parse_paragraph(xml).unwrap();
@@ -2515,6 +2602,7 @@ mod tests {
             relationships: crate::container::Relationships::default(),
             footnotes: HashMap::new(),
             endnotes: HashMap::new(),
+            comments: HashMap::new(),
         };
 
         let para = parser.parse_paragraph(xml).unwrap();
@@ -2547,6 +2635,7 @@ mod tests {
             relationships: crate::container::Relationships::default(),
             footnotes: HashMap::new(),
             endnotes: HashMap::new(),
+            comments: HashMap::new(),
         };
 
         let para = parser.parse_paragraph(xml).unwrap();
@@ -2579,6 +2668,7 @@ mod tests {
             relationships: crate::container::Relationships::default(),
             footnotes: HashMap::new(),
             endnotes: HashMap::new(),
+            comments: HashMap::new(),
         };
 
         let para = parser.parse_paragraph(xml).unwrap();
@@ -2607,6 +2697,7 @@ mod tests {
             relationships: crate::container::Relationships::default(),
             footnotes: HashMap::new(),
             endnotes: HashMap::new(),
+            comments: HashMap::new(),
         };
 
         let para = parser.parse_paragraph(xml).unwrap();
@@ -2648,6 +2739,7 @@ mod tests {
             relationships: crate::container::Relationships::default(),
             footnotes: HashMap::new(),
             endnotes: HashMap::new(),
+            comments: HashMap::new(),
         };
 
         let para = parser.parse_paragraph(xml).unwrap();
@@ -2692,6 +2784,7 @@ mod tests {
             relationships: crate::container::Relationships::default(),
             footnotes: HashMap::new(),
             endnotes: HashMap::new(),
+            comments: HashMap::new(),
         };
 
         let para = parser.parse_paragraph(xml).unwrap();
@@ -2833,6 +2926,7 @@ mod tests {
             relationships: crate::container::Relationships::default(),
             footnotes,
             endnotes: HashMap::new(),
+            comments: HashMap::new(),
         };
 
         let para = parser.parse_paragraph(xml).unwrap();
@@ -2869,6 +2963,7 @@ mod tests {
             relationships: crate::container::Relationships::default(),
             footnotes: HashMap::new(),
             endnotes,
+            comments: HashMap::new(),
         };
 
         let para = parser.parse_paragraph(xml).unwrap();
@@ -2897,6 +2992,7 @@ mod tests {
             relationships: crate::container::Relationships::default(),
             footnotes: HashMap::new(), // No footnotes
             endnotes: HashMap::new(),
+            comments: HashMap::new(),
         };
 
         let para = parser.parse_paragraph(xml).unwrap();

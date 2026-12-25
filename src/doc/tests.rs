@@ -1069,7 +1069,7 @@ fn footnotes_are_referenced_inline_and_written_at_the_end() {
         .content
         .iter()
         .filter_map(|block| match block {
-            Block::Note { label, content } => Some((
+            Block::Note { label, content, .. } => Some((
                 label.as_str(),
                 content.iter().map(|p| p.plain_text()).collect::<Vec<_>>(),
             )),

@@ -42,18 +42,24 @@ pub fn to_text(doc: &Document, options: &RenderOptions) -> Result<String> {
                         output.push_str(&caption);
                         output.push('\n');
                     }
-                    output.push_str(&render_table_text(table));
+                    output.push_str(&render_table_text(table, options));
                     output.push_str("\n\n");
                 }
                 Block::PageBreak | Block::SectionBreak => {
                     output.push_str("\n---\n\n");
                 }
-                Block::Note { label, content } => {
+                Block::Note { comment, .. } if comment.is_some() && !options.include_comments => {}
+                Block::Note {
+                    label,
+                    content,
+                    comment,
+                } => {
                     let text: Vec<String> = content
                         .iter()
                         .map(|p| render_paragraph_text(p, options))
                         .collect();
-                    output.push_str(&format!("[^{label}]: {}\n", text.join("\n")));
+                    let lead = comment.as_ref().map(|c| c.lead()).unwrap_or_default();
+                    output.push_str(&format!("[^{label}]: {lead}{}\n", text.join("\n")));
                     if options.paragraph_spacing {
                         output.push('\n');
                     }
@@ -79,6 +85,13 @@ pub fn to_text(doc: &Document, options: &RenderOptions) -> Result<String> {
                         output.push('\n');
                     }
                 }
+            }
+        }
+        if !section.comments.is_empty() && options.include_comments {
+            output.push_str("\nComments:\n");
+            for comment in &section.comments {
+                output.push_str(&comment.line());
+                output.push('\n');
             }
         }
     }
@@ -134,15 +147,16 @@ fn render_paragraph_text(para: &Paragraph, options: &RenderOptions) -> String {
 
 /// Flatten cell text onto one line: any line break (LF, CRLF, or a bare CR
 /// that would split the table row) becomes a single space.
-fn cell_single_line_text(cell: &crate::model::Cell) -> String {
-    cell.text_with_comment()
+fn cell_single_line_text(cell: &crate::model::Cell, options: &RenderOptions) -> String {
+    options
+        .cell_text(cell)
         .replace("\r\n", "\n")
         .replace(['\n', '\r'], " ")
 }
 
 /// Render a table to plain text (ASCII table).
 /// Uses unicode-width to correctly align CJK characters (which take 2 columns in terminals).
-fn render_table_text(table: &Table) -> String {
+fn render_table_text(table: &Table, options: &RenderOptions) -> String {
     if table.is_empty() {
         return String::new();
     }
@@ -161,7 +175,7 @@ fn render_table_text(table: &Table) -> String {
         for (col, slot) in slots.iter().enumerate() {
             if let Some(cell) = slot {
                 // Use display width for correct CJK alignment
-                widths[col] = widths[col].max(cell_single_line_text(cell).width());
+                widths[col] = widths[col].max(cell_single_line_text(cell, options).width());
             }
         }
     }
@@ -186,7 +200,9 @@ fn render_table_text(table: &Table) -> String {
         output.push('|');
 
         for (col, slot) in slots.iter().enumerate() {
-            let text = slot.map(cell_single_line_text).unwrap_or_default();
+            let text = slot
+                .map(|cell| cell_single_line_text(cell, options))
+                .unwrap_or_default();
             output.push_str(&format!(" {} |", pad_to_width(&text, widths[col])));
         }
         output.push('\n');
@@ -259,7 +275,7 @@ mod tests {
             ..Default::default()
         });
 
-        let text = render_table_text(&table);
+        let text = render_table_text(&table, &RenderOptions::default());
         assert!(!text.contains('\r'), "bare CR leaked into table: {text:?}");
         let row_line = text
             .lines()
@@ -337,7 +353,7 @@ mod tests {
             ..Default::default()
         });
 
-        let text = render_table_text(&table);
+        let text = render_table_text(&table, &RenderOptions::default());
         assert!(text.contains("| A "));
         assert!(text.contains("| B "));
         assert!(text.contains("| 1 "));
@@ -379,7 +395,7 @@ mod tests {
             ..Default::default()
         });
 
-        let text = render_table_text(&table);
+        let text = render_table_text(&table, &RenderOptions::default());
         let lines: Vec<&str> = text.lines().collect();
 
         // Get border display width from first line (uses ASCII only, so bytes == display width)

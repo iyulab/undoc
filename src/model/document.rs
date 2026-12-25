@@ -53,6 +53,45 @@ pub struct Metadata {
     pub word_count: Option<u32>,
 }
 
+/// A comment on a slide. It is pinned to a place on the slide, not to its text.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SlideComment {
+    /// Who wrote it, where the presentation says
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author: Option<String>,
+    /// What it says
+    pub text: String,
+}
+
+impl SlideComment {
+    /// It on one line, after who wrote it.
+    pub(crate) fn line(&self) -> String {
+        let text = self.text.split_whitespace().collect::<Vec<_>>().join(" ");
+        match &self.author {
+            Some(author) => format!("{author}: {text}"),
+            None => text,
+        }
+    }
+}
+
+/// What marks a [`Block::Note`] as a comment on the text.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Comment {
+    /// Who wrote it, where the document says
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author: Option<String>,
+}
+
+impl Comment {
+    /// What its text is written after: `Comment by ...: `.
+    pub(crate) fn lead(&self) -> String {
+        match &self.author {
+            Some(author) => format!("Comment by {author}: "),
+            None => "Comment: ".to_string(),
+        }
+    }
+}
+
 /// A content block within a section.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type")]
@@ -65,14 +104,18 @@ pub enum Block {
     PageBreak,
     /// A section break
     SectionBreak,
-    /// A footnote or endnote, placed where the document collects its notes (the end of the
+    /// A footnote, an endnote or a comment, placed where the document collects its notes (the end of the
     /// section for .docx and .doc). The runs that refer to it carry its `label` in
     /// [`TextRun::note`](crate::model::TextRun::note).
     Note {
-        /// The label its references carry: `1`, `2`, … for footnotes, `e1`, `e2`, … for endnotes
+        /// The label its references carry: `1`, `2`, … for footnotes, `e1`, `e2`, … for
+        /// endnotes, `c1`, `c2`, … for comments
         label: String,
         /// The note's text
         content: Vec<Paragraph>,
+        /// Set when it is a comment someone left on the text its reference follows
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        comment: Option<Comment>,
     },
     /// An image (standalone, not inline)
     Image {
@@ -121,6 +164,10 @@ pub struct Section {
     /// Speaker notes (PPTX only)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub notes: Option<Vec<Paragraph>>,
+
+    /// The comments people left on the slide, each followed by its replies (PPTX only)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub comments: Vec<SlideComment>,
 
     /// Resource id of the picture that fills the background of this slide, sheet or
     /// document. A background is not content in reading order: it has no block and no

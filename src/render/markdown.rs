@@ -198,8 +198,18 @@ fn render_section_impl(
                 output.push_str(&render_table(table, options, resource_map));
                 output.push_str("\n\n");
             }
-            Block::Note { label, content } => {
-                output.push_str(&render_note(label, content, options, resource_map));
+            Block::Note {
+                label,
+                content,
+                comment,
+            } => {
+                output.push_str(&render_note(
+                    label,
+                    content,
+                    comment.as_ref(),
+                    options,
+                    resource_map,
+                ));
             }
             Block::PageBreak => {
                 if options.emit_page_breaks {
@@ -246,6 +256,28 @@ fn render_section_impl(
             output.push('\n');
         }
     }
+    render_slide_comments(section, options, output);
+}
+
+/// The comments on a slide, one list item each: `> - Reviewer: Which Friday?`.
+fn render_slide_comments(
+    section: &crate::model::Section,
+    options: &RenderOptions,
+    output: &mut String,
+) {
+    if section.comments.is_empty() || !options.include_comments {
+        return;
+    }
+    output.push_str("\n> **Comments:**\n>\n");
+    for comment in &section.comments {
+        let line = comment.line();
+        if options.escape_special_chars {
+            output.push_str(&format!("> - {}\n", escape_markdown(&line, false)));
+        } else {
+            output.push_str(&format!("> - {line}\n"));
+        }
+    }
+    output.push('\n');
 }
 
 /// The sections to render, with their place in the document.
@@ -409,8 +441,18 @@ fn to_markdown_with_analyzer(
                     output.push_str(&render_table(table, options, &resource_map));
                     output.push_str("\n\n");
                 }
-                Block::Note { label, content } => {
-                    output.push_str(&render_note(label, content, options, &resource_map));
+                Block::Note {
+                    label,
+                    content,
+                    comment,
+                } => {
+                    output.push_str(&render_note(
+                        label,
+                        content,
+                        comment.as_ref(),
+                        options,
+                        &resource_map,
+                    ));
                 }
                 Block::PageBreak => {
                     if options.emit_page_breaks {
@@ -463,6 +505,7 @@ fn to_markdown_with_analyzer(
                 output.push('\n');
             }
         }
+        render_slide_comments(section, options, &mut output);
     }
 
     Ok(finalize(output, options))
@@ -950,13 +993,17 @@ fn footnote_label(label: &str) -> String {
 
 /// A footnote definition, `[^label]: text`: the first paragraph follows the label, each later
 /// one is indented four spaces after a blank line, which keeps it inside the definition.
-/// A note with no text writes nothing.
+/// A note with no text writes nothing. A comment's text follows who wrote it.
 fn render_note(
     label: &str,
     content: &[Paragraph],
+    comment: Option<&crate::model::Comment>,
     options: &RenderOptions,
     resource_map: &ResourceMap,
 ) -> String {
+    if comment.is_some() && !options.include_comments {
+        return String::new();
+    }
     let paragraphs: Vec<String> = content
         .iter()
         .map(|para| render_paragraph(para, options, None, resource_map))
@@ -966,6 +1013,14 @@ fn render_note(
         return String::new();
     }
     let mut out = format!("[^{}]: ", footnote_label(label));
+    if let Some(comment) = comment {
+        let lead = comment.lead();
+        if options.escape_special_chars {
+            out.push_str(&escape_markdown(&lead, false));
+        } else {
+            out.push_str(&lead);
+        }
+    }
     for (i, md) in paragraphs.iter().enumerate() {
         if i > 0 {
             out.push_str("\n\n");
@@ -1212,7 +1267,7 @@ fn render_cell_content(
 
     // A comment follows the cell's text in italics.
     let commented;
-    let content = match &cell.comment {
+    let content = match cell.comment.as_ref().filter(|_| options.include_comments) {
         Some(comment) => {
             let mut content = cell.content.clone();
             if content.is_empty() {
@@ -1465,7 +1520,7 @@ fn render_table_without_nested(
 
     // Check if we need HTML fallback
     if table.has_merged_cells() && matches!(options.table_fallback, super::TableFallback::Html) {
-        return render_table_html(table);
+        return render_table_html(table, options);
     }
 
     let mut output = String::new();
@@ -1531,7 +1586,7 @@ fn render_table_without_nested(
 }
 
 /// Render a table as HTML (for complex layouts).
-fn render_table_html(table: &Table) -> String {
+fn render_table_html(table: &Table, options: &RenderOptions) -> String {
     let mut html = String::from("<table>\n");
 
     for row in &table.rows {
@@ -1549,7 +1604,7 @@ fn render_table_html(table: &Table) -> String {
             if cell.row_span > 1 {
                 attrs.push_str(&format!(" rowspan=\"{}\"", cell.row_span));
             }
-            let text = escape_html(&cell.text_with_comment());
+            let text = escape_html(&options.cell_text(cell));
             html.push_str(&format!("    <{}{}>{}</{}>\n", tag, attrs, text, tag));
         }
         html.push_str("  </tr>\n");
@@ -1748,7 +1803,13 @@ mod tests {
             Paragraph::with_text("First."),
             Paragraph::with_text("Second."),
         ];
-        let md = render_note("e2", &content, &RenderOptions::default(), &HashMap::new());
+        let md = render_note(
+            "e2",
+            &content,
+            None,
+            &RenderOptions::default(),
+            &HashMap::new(),
+        );
         assert_eq!(md, "[^e2]: First.\n\n    Second.\n\n");
         // A label the GFM syntax cannot carry is mapped, the same way for its reference.
         assert_eq!(footnote_label("a b]"), "a-b-");
@@ -1759,6 +1820,7 @@ mod tests {
             render_note(
                 "1",
                 &[Paragraph::new()],
+                None,
                 &RenderOptions::default(),
                 &HashMap::new()
             ),

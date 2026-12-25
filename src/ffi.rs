@@ -348,6 +348,7 @@ unparser_shared::export_string_getter!(
 ///   "strip_redundant_emphasis_in_headings": bool,
 ///   "emit_page_breaks": bool,
 ///   "include_headers_footers": bool,
+///   "include_comments": bool,
 ///   "include_hidden": bool,
 ///   "callout_blockquote": bool,
 ///   "section_markers": "none" | "comment"
@@ -377,6 +378,7 @@ struct FfiRenderOptions {
     strip_redundant_emphasis_in_headings: Option<bool>,
     emit_page_breaks: Option<bool>,
     include_headers_footers: Option<bool>,
+    include_comments: Option<bool>,
     include_hidden: Option<bool>,
     callout_blockquote: Option<bool>,
     section_markers: Option<FfiSectionMarkerStyle>,
@@ -495,6 +497,9 @@ impl TryFrom<FfiRenderOptions> for RenderOptions {
         }
         if let Some(v) = ffi.include_headers_footers {
             options.include_headers_footers = v;
+        }
+        if let Some(v) = ffi.include_comments {
+            options.include_comments = v;
         }
         if let Some(v) = ffi.include_hidden {
             options.include_hidden = v;
@@ -1097,6 +1102,17 @@ mod tests {
     }
 
     /// No options and an empty object are the defaults, the same rendering as no flags.
+    #[test]
+    fn comments_are_an_option() {
+        let read = |json: &str| {
+            let json = CString::new(json).unwrap();
+            let options = unsafe { render_options_from_json(json.as_ptr()) };
+            options.map_err(|_| "refused").unwrap().include_comments
+        };
+        assert!(read("{}"));
+        assert!(!read(r#"{"include_comments":false}"#));
+    }
+
     #[test]
     fn options_default_to_the_flagless_rendering() {
         let data = hello_docx();

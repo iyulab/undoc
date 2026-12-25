@@ -25,6 +25,8 @@ pub struct PptxParser {
     pub(super) container: OoxmlContainer,
     pub(super) slides: Vec<SlideInfo>,
     pub(super) relationships: HashMap<String, String>,
+    /// Who wrote the slides' comments, by the id a comment gives
+    comment_authors: HashMap<String, String>,
 }
 
 impl PptxParser {
@@ -49,10 +51,13 @@ impl PptxParser {
         // Parse presentation for slide info
         let slides = Self::parse_presentation(&container)?;
 
+        let comment_authors = super::comments::read_authors(&container)?;
+
         Ok(Self {
             container,
             slides,
             relationships,
+            comment_authors,
         })
     }
 
@@ -245,6 +250,23 @@ impl PptxParser {
                     (rel.id.clone(), part)
                 })
                 .collect();
+            // Both kinds of comment part, the one of ECMA-376 and the threaded one that later
+            // versions write, are named by a relationship whose type ends alike.
+            let mut comment_parts: Vec<String> = slide_full_rels
+                .by_id
+                .values()
+                .filter(|rel| !rel.external && rel.rel_type.ends_with("/comments"))
+                .map(|rel| OoxmlContainer::resolve_path(&slide_path, &rel.target))
+                .collect();
+            comment_parts.sort();
+            for part in comment_parts {
+                if let Some(xml) = self.container.read_xml_optional(&part)? {
+                    let authors = &self.comment_authors;
+                    section
+                        .comments
+                        .extend(super::comments::read_comments(&xml, authors)?);
+                }
+            }
             let slide_rels = slide_full_rels.into_targets_by_id();
 
             if let Some(xml) = self.container.read_xml_optional(&slide_path)? {
@@ -1750,6 +1772,7 @@ mod tests {
         PptxParser {
             container: OoxmlContainer::from_bytes(bytes).unwrap(),
             slides: Vec::new(),
+            comment_authors: HashMap::new(),
             relationships: HashMap::new(),
         }
     }
@@ -3092,6 +3115,37 @@ mod tests {
         zip.write_all(notes_xml.as_bytes()).unwrap();
 
         zip.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn a_slides_comments_come_after_it() {
+        let mut section = Section::new(0);
+        section.add_block(Block::Paragraph(Paragraph::with_text("Agenda")));
+        let xml = r#"<p:cmLst xmlns:p="p"><p:cm authorId="1"><p:text>Shorter, *please*</p:text></p:cm></p:cmLst>"#;
+        let authors = HashMap::from([("1".to_string(), "Alice".to_string())]);
+        section.comments = super::super::comments::read_comments(xml, &authors).unwrap();
+        let mut doc = Document::new();
+        doc.sections.push(section);
+
+        let options = crate::render::RenderOptions::default();
+        let md = crate::render::to_markdown(&doc, &options).unwrap();
+        assert!(
+            md.contains("\n> **Comments:**\n>\n> - Alice: Shorter, \\*please\\*"),
+            "{md}"
+        );
+        let text = crate::render::to_text(&doc, &options).unwrap();
+        assert!(
+            text.contains("Comments:\nAlice: Shorter, *please*"),
+            "{text}"
+        );
+        let without = options.with_include_comments(false);
+        assert_eq!(
+            crate::render::to_markdown(&doc, &without).unwrap().trim(),
+            "Agenda"
+        );
+        assert!(!crate::render::to_text(&doc, &without)
+            .unwrap()
+            .contains("please"));
     }
 
     /// A deck of slides whose notes parts are tied to them only by relationship: slide `i`

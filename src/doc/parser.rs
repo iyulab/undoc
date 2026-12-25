@@ -177,6 +177,7 @@ impl DocParser {
         // Note bodies close the section, as the .docx reader writes them.
         for note in notes.iter().filter(|n| !n.text.runs.is_empty()) {
             section.add_block(Block::Note {
+                comment: None,
                 label: note.label.clone(),
                 content: vec![note.text.clone()],
             });

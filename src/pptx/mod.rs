@@ -4,6 +4,7 @@
 //! Office Open XML (.pptx) format.
 
 mod bullets;
+mod comments;
 mod parser;
 #[cfg(feature = "raster")]
 mod raster;

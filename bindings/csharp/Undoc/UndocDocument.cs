@@ -181,6 +181,12 @@ public class MarkdownOptions
     public bool IncludeHeadersFooters { get; set; } = false;
 
     /// <summary>
+    /// Write the comments people left on the document: on a Word document's text as footnotes, on
+    /// a worksheet's cell after its text, on a slide after the slide. Default: <see langword="true"/>.
+    /// </summary>
+    public bool IncludeComments { get; set; } = true;
+
+    /// <summary>
     /// Render hidden text, sheets and slides like the rest. Default: <see langword="false"/> —
     /// they are left out, and <see cref="UndocDocument.GetHiddenContent"/> says how much that was.
     /// </summary>
@@ -233,6 +239,7 @@ public class MarkdownOptions
                 StripRedundantEmphasisInHeadings,
                 EmitPageBreaks,
                 IncludeHeadersFooters,
+                IncludeComments,
                 IncludeHidden,
                 CalloutBlockquote,
                 SectionMarkers switch
@@ -264,6 +271,7 @@ internal sealed record RenderOptionsJson(
     [property: JsonPropertyName("strip_redundant_emphasis_in_headings")] bool StripRedundantEmphasisInHeadings,
     [property: JsonPropertyName("emit_page_breaks")] bool EmitPageBreaks,
     [property: JsonPropertyName("include_headers_footers")] bool IncludeHeadersFooters,
+    [property: JsonPropertyName("include_comments")] bool IncludeComments,
     [property: JsonPropertyName("include_hidden")] bool IncludeHidden,
     [property: JsonPropertyName("callout_blockquote")] bool CalloutBlockquote,
     [property: JsonPropertyName("section_markers")] string SectionMarkers);
