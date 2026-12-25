@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **A worksheet's cell says what the sheet shows where that is not its text**: `Cell::displayed`, `displayed` in the
+  JSON. The text keeps the digits a number format rounds off, `86.9166666666667%`; under `0.0%` the sheet shows
+  `86.9%`. Halves are rounded away from zero on the 15 digits a worksheet has. It is there too for a number under an
+  exponent (`1.23E+04`), in thousands, and under a format that shows nothing (an empty string), and is left out where
+  the text is what is seen. Text, Markdown and CSV are unchanged. `.xlsx` and `.xls`.
+
 ## [0.36.0] - 2026-12-25
 
 ### Added

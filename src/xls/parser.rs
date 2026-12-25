@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use super::pictures::{self, DrawingGroup};
 use super::records::{self as rec, rk_value, Cursor, Record, Records};
-use crate::cell_number::NumberFormat;
+use crate::cell_number::{CellValue, NumberFormat};
 use crate::codepage;
 use crate::detect::FormatType;
 use crate::error::{Error, Result};
@@ -15,7 +15,6 @@ use crate::model::{
     Block, Cell, Document, Metadata, Paragraph, Resource, Section, TextRun, Visibility,
 };
 use crate::sheet::{MergeRange, SheetTableBuilder, Unshown};
-use crate::stored_number::as_stored;
 
 /// The BIFF generation a stream is written in. Each one changed the record layouts the reader
 /// relies on: BIFF2 heads its cells with attribute bytes rather than an XF index, BIFF3–BIFF4
@@ -110,23 +109,6 @@ enum Fmt {
     Format(u16),
 }
 
-/// What a cell shows, and the number it shows when that is one.
-struct Value {
-    text: String,
-    number: Option<f64>,
-    is_error: bool,
-}
-
-impl From<String> for Value {
-    fn from(text: String) -> Self {
-        Self {
-            text,
-            number: None,
-            is_error: false,
-        }
-    }
-}
-
 impl Globals {
     fn number_format(&self, fmt: Fmt) -> &NumberFormat {
         let ifmt = match fmt {
@@ -147,13 +129,9 @@ impl Globals {
 
     /// A number the way its cell's format has it written, otherwise the shortest decimal that
     /// reads back as the same value.
-    fn number(&self, value: f64, fmt: Fmt) -> Value {
-        let (written, as_number) = self.number_format(fmt).write(value, self.date1904);
-        Value {
-            text: written.unwrap_or_else(|| as_stored(&format!("{value}"), value)),
-            number: (as_number && value.is_finite()).then_some(value),
-            is_error: false,
-        }
+    fn number(&self, value: f64, fmt: Fmt) -> CellValue {
+        let stored = format!("{value}");
+        CellValue::number(value, &stored, self.number_format(fmt), self.date1904)
     }
 
     fn text(&self, bytes: &[u8]) -> String {
@@ -497,7 +475,7 @@ fn most_common(values: impl Iterator<Item = u16>) -> Option<u16> {
 }
 
 /// The error a BIFF error code stands for ([MS-XLS] 2.5.30 `BErr`), as a sheet shows it.
-fn error_value(code: u8) -> Value {
+fn error_value(code: u8) -> CellValue {
     let text = match code {
         0x00 => "#NULL!",
         0x07 => "#DIV/0!",
@@ -509,9 +487,9 @@ fn error_value(code: u8) -> Value {
         0x2B => "#GETTING_DATA",
         _ => "#ERROR",
     };
-    Value {
+    CellValue {
         is_error: true,
-        ..Value::from(text.to_string())
+        ..CellValue::from(text.to_string())
     }
 }
 
@@ -534,7 +512,7 @@ fn f64_le(c: &mut Cursor<'_>) -> Result<f64> {
 
 fn read_sheet(stream: &[u8], offset: usize, globals: &Globals) -> Result<crate::model::Table> {
     let biff = globals.biff;
-    let mut cells: BTreeMap<(u16, u16), Value> = BTreeMap::new();
+    let mut cells: BTreeMap<(u16, u16), CellValue> = BTreeMap::new();
     let mut merges = Vec::new();
     let mut records = Records::new(stream, offset);
     match records.next().transpose()? {
@@ -781,6 +759,7 @@ fn read_sheet(stream: &[u8], offset: usize, globals: &Globals) -> Result<crate::
             is_header: builder.in_first_row(),
             is_error: value.is_error,
             number: value.number,
+            displayed: value.displayed,
             ..Cell::new()
         };
         builder.place(cell, Some((col as u32, row as u32 + 1)));

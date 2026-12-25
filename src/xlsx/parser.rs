@@ -10,14 +10,13 @@ use crate::model::{
     Table, TextRun, Visibility,
 };
 use crate::sheet::{MergeRange, SheetTableBuilder, Unshown};
-use crate::stored_number::as_stored;
 use std::collections::HashMap;
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::Path;
 
 use super::shared_strings::SharedStrings;
 use super::styles::Styles;
-use crate::cell_number::NumberFormat;
+use crate::cell_number::{CellValue, NumberFormat};
 
 /// Sheet info from workbook.xml.
 #[derive(Debug, Clone)]
@@ -688,14 +687,14 @@ impl XlsxParser {
         current_cell_ref: Option<&str>,
         context: BuildSheetCellContext<'_>,
     ) -> Result<Cell> {
-        let (value, number) =
+        let value =
             self.resolve_cell_value(current_cell_value, current_cell_type, current_cell_style)?;
 
         let hyperlink_url = current_cell_ref
             .and_then(|r| context.hyperlink_map.get(r))
             .cloned();
 
-        let mut text_run = TextRun::plain(&value);
+        let mut text_run = TextRun::plain(&value.text);
         if let Some(url) = hyperlink_url {
             text_run.hyperlink = Some(url);
         }
@@ -706,19 +705,20 @@ impl XlsxParser {
                 ..Default::default()
             }],
             is_header: context.is_header,
-            is_error: current_cell_type == Some("e"),
-            number,
+            is_error: value.is_error,
+            number: value.number,
+            displayed: value.displayed,
             ..Cell::new()
         })
     }
 
-    /// A cell's text by its type and style, and the number the text shows.
+    /// What a cell holds, by its type and style.
     fn resolve_cell_value(
         &self,
         value: &str,
         cell_type: Option<&str>,
         style_index: Option<usize>,
-    ) -> Result<(String, Option<f64>)> {
+    ) -> Result<CellValue> {
         let text = match cell_type {
             Some("s") => {
                 // Shared string index
@@ -743,7 +743,10 @@ impl XlsxParser {
             }
             Some("e") => {
                 // Error
-                Ok(value.to_string())
+                return Ok(CellValue {
+                    is_error: true,
+                    ..CellValue::from(value.to_string())
+                });
             }
             Some("str") | Some("inlineStr") => {
                 // Inline string
@@ -755,14 +758,12 @@ impl XlsxParser {
                     .map(|i| self.styles.number_format(i))
                     .unwrap_or(NumberFormat::general());
                 let Some(number) = value.parse::<f64>().ok().filter(|n| n.is_finite()) else {
-                    return Ok((value.to_string(), None));
+                    return Ok(value.to_string().into());
                 };
-                let (written, as_number) = format.write(number, self.date1904);
-                let text = written.unwrap_or_else(|| as_stored(value, number));
-                return Ok((text, as_number.then_some(number)));
+                return Ok(CellValue::number(number, value, format, self.date1904));
             }
         };
-        text.map(|text| (text, None))
+        text.map(CellValue::from)
     }
 
     /// Parse `<hyperlinks>` section from worksheet XML and resolve URLs via sheet rels.

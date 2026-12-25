@@ -12,6 +12,11 @@ const PACKAGE: &str = "http://schemas.openxmlformats.org/package/2006";
 
 /// A one-sheet workbook of inline strings, with a comments part.
 fn workbook(rows: &str, comments: &[(&str, &str)]) -> Document {
+    workbook_with_formats(rows, comments, &[])
+}
+
+/// The same, its cells of style `n` under the `n`th of `formats`.
+fn workbook_with_formats(rows: &str, comments: &[(&str, &str)], formats: &[&str]) -> Document {
     let relationships = |id: &str, kind: &str, target: &str| {
         format!(
             r#"<Relationships xmlns="{PACKAGE}/relationships"><Relationship Id="{id}" Type="{REL}/{kind}" Target="{target}"/></Relationships>"#
@@ -23,6 +28,12 @@ fn workbook(rows: &str, comments: &[(&str, &str)]) -> Document {
             format!(r#"<comment ref="{at}" authorId="0"><text><t>{text}</t></text></comment>"#)
         })
         .collect();
+    let (mut codes, mut styles) = (String::new(), String::new());
+    for (i, code) in formats.iter().enumerate() {
+        let id = 164 + i;
+        codes += &format!(r#"<numFmt numFmtId="{id}" formatCode="{code}"/>"#);
+        styles += &format!(r#"<xf numFmtId="{id}"/>"#);
+    }
     let files = [
         (
             "[Content_Types].xml",
@@ -43,6 +54,12 @@ fn workbook(rows: &str, comments: &[(&str, &str)]) -> Document {
         (
             "xl/_rels/workbook.xml.rels",
             relationships("rId1", "worksheet", "worksheets/sheet1.xml"),
+        ),
+        (
+            "xl/styles.xml",
+            format!(
+                r#"<styleSheet xmlns="{MAIN}"><numFmts>{codes}</numFmts><cellXfs>{styles}</cellXfs></styleSheet>"#
+            ),
         ),
         (
             "xl/worksheets/sheet1.xml",
@@ -138,4 +155,39 @@ fn a_cell_says_its_column_and_an_error_says_it_is_one() {
     );
     assert!(text.contains(r#""sheet_column":4"#), "{text}");
     assert_eq!(text.matches(r#""is_error":true"#).count(), 1, "{text}");
+}
+
+/// The text keeps the digits a format rounds off; what is seen in the sheet is told beside it, and
+/// only where the two differ.
+#[test]
+fn a_cell_says_what_the_sheet_shows_where_its_text_does_not() {
+    let formats = ["0.0%", "#,##0", "0.00;[Red](0.00)", "yyyy/m/d", "General"];
+    let cells = [
+        (0, "0.869166666666667", "86.9166666666667%", Some("86.9%")),
+        (1, "15230.5", "15,230.5", Some("15,231")),
+        (1, "3500", "3,500", None),
+        (2, "-2.5399999999999999E-2", "(0.0254)", Some("(0.03)")),
+        (3, "46082", "2026-03-01", None),
+        (4, "0.333333333333333", "0.333333333333333", None),
+    ];
+    let row: String = cells
+        .iter()
+        .map(|(style, value, ..)| format!(r#"<c s="{style}"><v>{value}</v></c>"#))
+        .collect();
+    let doc = workbook_with_formats(&format!(r#"<row r="1">{row}</row>"#), &[], &formats);
+    let Some(Block::Table(table)) = doc.sections[0].content.first() else {
+        panic!("no table");
+    };
+    let read: Vec<_> = table.rows[0]
+        .cells
+        .iter()
+        .map(|c| (c.plain_text(), c.displayed.as_deref()))
+        .collect();
+    assert_eq!(
+        read,
+        cells.map(|(_, _, text, shown)| (text.to_string(), shown))
+    );
+
+    let json = doc.to_json().unwrap();
+    assert_eq!(json.matches("\"displayed\"").count(), 3, "{json}");
 }

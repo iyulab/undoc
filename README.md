@@ -851,6 +851,12 @@ an exponent, a fraction or a format that shows nothing is written as stored.
 A stored number has the 15 digits a worksheet has: 128.61368999999999 is `128.61369`. An error is written as the
 sheet shows it, `#REF!`.
 
+Where the sheet shows a number otherwise than the text has it -- rounded, with an exponent, not at all -- the JSON has
+that as the cell's `displayed`: `25%` beside the text `25.34%`. A cell without it shows its text, except where a file
+does not settle what is seen: a number under `General`, which is cut to the column's width, or under a fraction, a
+date and a time, and the red that alone tells a negative number (its sign is written). A currency sign that follows the
+reader's own settings is left out.
+
 In the JSON, a cell that shows a number has the number itself as `number`, `is_error` marks a cell that holds an error,
 and `uncalculated` one whose formula has no result in the file. A cell's address is its own `sheet_column` (1 is column
 A) and its row's `sheet_row`. A cell merged over several rows has the last of them as `sheet_last_row`: its `row_span`

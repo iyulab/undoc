@@ -9,6 +9,41 @@
 use std::sync::OnceLock;
 
 use crate::cell_format::CellFormat;
+use crate::stored_number::as_stored;
+
+/// What a worksheet cell holds: its text, and what the text is of.
+#[derive(Debug, Default)]
+pub(crate) struct CellValue {
+    pub(crate) text: String,
+    /// The number the text shows, when it is one.
+    pub(crate) number: Option<f64>,
+    /// What the sheet shows, where that is not the text.
+    pub(crate) displayed: Option<String>,
+    pub(crate) is_error: bool,
+}
+
+impl From<String> for CellValue {
+    fn from(text: String) -> Self {
+        Self {
+            text,
+            ..Self::default()
+        }
+    }
+}
+
+impl CellValue {
+    /// A number under its cell's `format`; `stored` is the number as the file has it.
+    pub(crate) fn number(value: f64, stored: &str, format: &NumberFormat, date1904: bool) -> Self {
+        let (written, as_number) = format.write(value, date1904);
+        let text = written.unwrap_or_else(|| as_stored(stored, value));
+        Self {
+            number: (as_number && value.is_finite()).then_some(value),
+            displayed: format.displayed(value, &text),
+            text,
+            is_error: false,
+        }
+    }
+}
 
 /// The number format of a cell.
 #[derive(Debug, Clone)]
@@ -55,6 +90,16 @@ impl NumberFormat {
         Self {
             kind: NumberKind::of_builtin(id),
             code: CellFormat::read(code),
+        }
+    }
+
+    /// What the sheet shows for `value` when that is not `text`, the way it is written here: the
+    /// format rounds it, writes it with an exponent, or shows nothing. A date or a time has one
+    /// form of its own here, and none of the sheet's.
+    pub(crate) fn displayed(&self, value: f64, text: &str) -> Option<String> {
+        match self.kind {
+            NumberKind::Number => self.code.displayed(value).filter(|shown| shown != text),
+            _ => None,
         }
     }
 

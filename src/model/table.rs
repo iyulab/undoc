@@ -75,6 +75,13 @@ pub struct Cell {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub number: Option<f64>,
 
+    /// What the sheet shows for the number, where that is not the cell's text: the text keeps the
+    /// digits its format rounds off, `86.9166666666667%` under a format that shows `86.9%`. `None`
+    /// also where the format does not say what is shown: `General`, whose digits follow the width
+    /// of the column, a fraction, a date or a time in its own form.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub displayed: Option<String>,
+
     /// The cell holds a formula and the file no result for it: nobody has calculated the
     /// workbook since it was written. The cell has no text.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
