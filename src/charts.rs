@@ -80,9 +80,9 @@ impl ChartData {
     }
 }
 
-/// Format a number, removing unnecessary trailing zeros
+/// A chart's number, without what a binary fraction adds past the 15 digits a sheet has.
 fn format_number(n: f64) -> String {
-    n.to_string()
+    crate::stored_number::as_stored(&n.to_string(), n)
 }
 
 /// Parse chart XML to extract data
@@ -607,6 +607,7 @@ mod tests {
         assert_eq!(format_number(8.300000), "8.3");
         assert_eq!(format_number(12.345678), "12.345678");
         assert_eq!(format_number(12.3456789), "12.3456789");
+        assert_eq!(format_number(0.1 + 0.2), "0.3");
     }
 
     #[test]

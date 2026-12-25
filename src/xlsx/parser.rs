@@ -10,6 +10,7 @@ use crate::model::{
     Table, TextRun, Visibility,
 };
 use crate::sheet::{MergeRange, SheetTableBuilder, Unshown};
+use crate::stored_number::as_stored;
 use std::collections::HashMap;
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::Path;
@@ -705,6 +706,7 @@ impl XlsxParser {
                 ..Default::default()
             }],
             is_header: context.is_header,
+            is_error: current_cell_type == Some("e"),
             number,
             ..Cell::new()
         })
@@ -741,7 +743,7 @@ impl XlsxParser {
             }
             Some("e") => {
                 // Error
-                Ok(format!("#ERROR:{}", value))
+                Ok(value.to_string())
             }
             Some("str") | Some("inlineStr") => {
                 // Inline string
@@ -756,7 +758,7 @@ impl XlsxParser {
                     return Ok((value.to_string(), None));
                 };
                 let (written, as_number) = format.write(number, self.date1904);
-                let text = written.unwrap_or_else(|| value.to_string());
+                let text = written.unwrap_or_else(|| as_stored(value, number));
                 return Ok((text, as_number.then_some(number)));
             }
         };

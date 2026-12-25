@@ -15,6 +15,7 @@ use crate::model::{
     Block, Cell, Document, Metadata, Paragraph, Resource, Section, TextRun, Visibility,
 };
 use crate::sheet::{MergeRange, SheetTableBuilder, Unshown};
+use crate::stored_number::as_stored;
 
 /// The BIFF generation a stream is written in. Each one changed the record layouts the reader
 /// relies on: BIFF2 heads its cells with attribute bytes rather than an XF index, BIFF3–BIFF4
@@ -113,11 +114,16 @@ enum Fmt {
 struct Value {
     text: String,
     number: Option<f64>,
+    is_error: bool,
 }
 
 impl From<String> for Value {
     fn from(text: String) -> Self {
-        Self { text, number: None }
+        Self {
+            text,
+            number: None,
+            is_error: false,
+        }
     }
 }
 
@@ -144,8 +150,9 @@ impl Globals {
     fn number(&self, value: f64, fmt: Fmt) -> Value {
         let (written, as_number) = self.number_format(fmt).write(value, self.date1904);
         Value {
-            text: written.unwrap_or_else(|| format!("{value}")),
+            text: written.unwrap_or_else(|| as_stored(&format!("{value}"), value)),
             number: (as_number && value.is_finite()).then_some(value),
+            is_error: false,
         }
     }
 
@@ -489,9 +496,9 @@ fn most_common(values: impl Iterator<Item = u16>) -> Option<u16> {
         .map(|(v, _)| v)
 }
 
-/// The text of a BIFF error code ([MS-XLS] 2.5.30 `BErr`), as the xlsx reader renders errors.
-fn error_text(code: u8) -> String {
-    let name = match code {
+/// The error a BIFF error code stands for ([MS-XLS] 2.5.30 `BErr`), as a sheet shows it.
+fn error_value(code: u8) -> Value {
+    let text = match code {
         0x00 => "#NULL!",
         0x07 => "#DIV/0!",
         0x0F => "#VALUE!",
@@ -502,7 +509,10 @@ fn error_text(code: u8) -> String {
         0x2B => "#GETTING_DATA",
         _ => "#ERROR",
     };
-    format!("#ERROR:{name}")
+    Value {
+        is_error: true,
+        ..Value::from(text.to_string())
+    }
 }
 
 /// A cell record's head: row, column and where its number format comes from — an XF index,
@@ -631,7 +641,7 @@ fn read_sheet(stream: &[u8], offset: usize, globals: &Globals) -> Result<crate::
                             cells.insert((row, col), bool_text(value[2] != 0).into());
                         }
                         2 => {
-                            cells.insert((row, col), error_text(value[2]).into());
+                            cells.insert((row, col), error_value(value[2]));
                         }
                         _ => {}
                     }
@@ -662,11 +672,10 @@ fn read_sheet(stream: &[u8], offset: usize, globals: &Globals) -> Result<crate::
                 cells.insert(
                     (row, col),
                     if is_error != 0 {
-                        error_text(value)
+                        error_value(value)
                     } else {
-                        bool_text(value != 0)
-                    }
-                    .into(),
+                        bool_text(value != 0).into()
+                    },
                 );
             }
             // `fDyZero` ([MS-XLS] `Row`). A row or a column whose record cannot be read is a
@@ -756,13 +765,13 @@ fn read_sheet(stream: &[u8], offset: usize, globals: &Globals) -> Result<crate::
 
     let mut builder = SheetTableBuilder::new(merges, comments, unshown);
     let mut current_row = None;
-    for ((row, col), Value { text, number }) in cells {
+    for ((row, col), value) in cells {
         if current_row != Some(row) {
             builder.start_row(Some(row as u32 + 1));
             current_row = Some(row);
         }
         // Same shape as the .xlsx reader: the value's run carries the link.
-        let mut runs = vec![TextRun::plain(normalize_breaks(&text))];
+        let mut runs = vec![TextRun::plain(normalize_breaks(&value.text))];
         runs[0].hyperlink = links.get(&(row, col)).cloned();
         let cell = Cell {
             content: vec![Paragraph {
@@ -770,7 +779,8 @@ fn read_sheet(stream: &[u8], offset: usize, globals: &Globals) -> Result<crate::
                 ..Default::default()
             }],
             is_header: builder.in_first_row(),
-            number,
+            is_error: value.is_error,
+            number: value.number,
             ..Cell::new()
         };
         builder.place(cell, Some((col as u32, row as u32 + 1)));

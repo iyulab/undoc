@@ -79,6 +79,11 @@ pub struct Cell {
     /// workbook since it was written. The cell has no text.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub uncalculated: bool,
+
+    /// The cell holds an error, not a value: its text is the error as the sheet shows it
+    /// (`#REF!`, `#DIV/0!`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_error: bool,
 }
 
 /// What a table was made from.

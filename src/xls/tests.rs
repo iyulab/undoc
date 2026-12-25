@@ -428,7 +428,7 @@ fn cells_of_every_kind_land_in_their_grid_positions() {
             vec!["Item", "Qty"],
             vec!["Bolt", "12"],
             vec!["", "3", "1.25"],
-            vec!["computed", "TRUE", "#ERROR:#DIV/0!"],
+            vec!["computed", "TRUE", "#DIV/0!"],
             vec!["0.1"],
         ]
     );

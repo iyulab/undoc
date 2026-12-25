@@ -409,7 +409,7 @@ fn an_excel_4_worksheet_reads_from_its_bare_stream() {
         [
             vec!["Year", "Amount"],
             vec!["2024-01-01", "7.00"],
-            vec!["from a formula", "#ERROR:#DIV/0!"],
+            vec!["from a formula", "#DIV/0!"],
         ]
     );
     let Some(Block::Table(table)) = doc.sections[0].content.first() else {

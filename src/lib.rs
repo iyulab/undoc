@@ -79,6 +79,8 @@ mod officeart;
 pub mod raster;
 #[cfg(any(feature = "xlsx", feature = "xls"))]
 mod sheet;
+#[cfg(any(feature = "docx", feature = "xlsx", feature = "pptx", feature = "xls"))]
+mod stored_number;
 pub mod streaming;
 #[cfg(any(feature = "doc", feature = "xls", feature = "ppt"))]
 mod summary;
