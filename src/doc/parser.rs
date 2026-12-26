@@ -15,8 +15,8 @@ use super::word6;
 use crate::detect::FormatType;
 use crate::error::{Error, Result};
 use crate::model::{
-    Block, Cell, Document, HeadingLevel, InlineImage, ListInfo, ListType, Paragraph, Resource,
-    RevisionType, Row, Section, Table, TextRun, TextStyle,
+    Block, Cell, Comment, Document, HeadingLevel, InlineImage, ListInfo, ListType, Paragraph,
+    Resource, RevisionType, Row, Section, Table, TextRun, TextStyle,
 };
 
 /// Paragraph mark.
@@ -35,6 +35,8 @@ const FIELD_END: char = '\u{15}';
 const PICTURE: char = '\u{01}';
 /// Auto-numbered note reference.
 const NOTE_REFERENCE: char = '\u{02}';
+/// Comment reference.
+const COMMENT_REFERENCE: char = '\u{05}';
 /// Anchor of a drawn object: a floating shape, found through the table of anchors.
 const DRAWN_OBJECT: char = '\u{08}';
 /// Non-breaking and optional hyphens.
@@ -131,10 +133,11 @@ impl DocParser {
 
         // Footnotes follow the main text; endnotes follow the footnote, header and comment
         // stories. Each is listed by the position of its reference and the range of its text.
-        let read_notes = |refs: FcLcb, txt: FcLcb, story: u32, marker: &str| -> Result<Vec<Note>> {
-            let refs = plc_positions(&table, refs, 2);
+        let read_notes = |refs: Vec<u32>, txt: FcLcb, story: u32, marker: &str| {
             let txt = plc_positions(&table, txt, 0);
             let mut notes = Vec::with_capacity(refs.len());
+            // The last position is where the text ends, and refers to nothing.
+            let refs = refs.split_last().map_or(&[][..], |(_, refs)| refs);
             for (i, &cp) in refs.iter().enumerate() {
                 let (Some(&from), Some(&to)) = (txt.get(i), txt.get(i + 1)) else {
                     break;
@@ -150,21 +153,36 @@ impl DocParser {
                     cp,
                     label: format!("{marker}{}", i + 1),
                     text,
+                    comment: None,
                 });
             }
-            Ok(notes)
+            Ok::<_, Error>(notes)
         };
-        let footnotes = read_notes(fib.plcffnd_ref, fib.plcffnd_txt, fib.ccp_text, "")?;
+        let footnote_refs = plc_positions(&table, fib.plcffnd_ref, FRD_SIZE);
+        let footnotes = read_notes(footnote_refs, fib.plcffnd_txt, fib.ccp_text, "")?;
         let endnote_story = [fib.ccp_ftn, fib.ccp_hdd, fib.ccp_atn]
             .into_iter()
             .fold(fib.ccp_text, u32::saturating_add);
-        let endnotes = read_notes(fib.plcfend_ref, fib.plcfend_txt, endnote_story, "e")?;
+        let endnote_refs = plc_positions(&table, fib.plcfend_ref, FRD_SIZE);
+        let endnotes = read_notes(endnote_refs, fib.plcfend_txt, endnote_story, "e")?;
+        let comment_story = [fib.ccp_ftn, fib.ccp_hdd]
+            .into_iter()
+            .fold(fib.ccp_text, u32::saturating_add);
+        let comment_refs = plc_positions(&table, fib.plcfand_ref, ATRD_SIZE);
+        let authors = comment_authors(&table, fib.plcfand_ref, fib.grp_xst_atn_owners);
+        let mut comments = read_notes(comment_refs, fib.plcfand_txt, comment_story, "c")?;
+        for (i, note) in comments.iter_mut().enumerate() {
+            let author = authors.get(i).cloned().flatten();
+            note.comment = Some(Comment { author });
+        }
+        // A reference stands for the text of its note; to a comment that has none, for nothing.
+        comments.retain(|note| !note.text.runs.is_empty());
 
         let mut doc = Document::new();
         doc.format = FormatType::Doc;
         doc.metadata = crate::summary::read(&mut container);
         let mut section = Section::new(0);
-        let notes: Vec<&Note> = footnotes.iter().chain(&endnotes).collect();
+        let notes: Vec<&Note> = footnotes.iter().chain(&endnotes).chain(&comments).collect();
         let mut assembler =
             Assembler::new(&papx, &chpx, &styles, &fonts, &list_table, &notes, &data)
                 .with_drawing(&drawing);
@@ -177,7 +195,7 @@ impl DocParser {
         // Note bodies close the section, as the .docx reader writes them.
         for note in notes.iter().filter(|n| !n.text.runs.is_empty()) {
             section.add_block(Block::Note {
-                comment: None,
+                comment: note.comment.clone(),
                 label: note.label.clone(),
                 content: vec![note.text.clone()],
             });
@@ -279,14 +297,11 @@ impl Line {
     }
 }
 
-/// A header or footer story as paragraphs: field instructions dropped, results kept, control
-/// characters left out.
-fn story_paragraphs(chars: &[DocChar], hidden: impl Fn(u32) -> bool) -> Vec<Paragraph> {
-    let mut paragraphs = Vec::new();
-    let mut line = Line::default();
+/// The characters outside the instructions of fields: of a field, its result is the text.
+fn without_instructions(chars: &[DocChar]) -> impl Iterator<Item = &DocChar> {
     // Each open field: whether its result has started.
     let mut fields: Vec<bool> = Vec::new();
-    for c in chars {
+    chars.iter().filter(move |c| {
         match c.ch {
             FIELD_BEGIN => fields.push(false),
             FIELD_SEPARATOR => {
@@ -297,7 +312,19 @@ fn story_paragraphs(chars: &[DocChar], hidden: impl Fn(u32) -> bool) -> Vec<Para
             FIELD_END => {
                 fields.pop();
             }
-            _ if fields.iter().any(|r| !r) => {}
+            _ => return fields.iter().all(|in_result| *in_result),
+        }
+        false
+    })
+}
+
+/// A header or footer story as paragraphs: field instructions dropped, results kept, control
+/// characters left out.
+fn story_paragraphs(chars: &[DocChar], hidden: impl Fn(u32) -> bool) -> Vec<Paragraph> {
+    let mut paragraphs = Vec::new();
+    let mut line = Line::default();
+    for c in without_instructions(chars) {
+        match c.ch {
             PARAGRAPH_END | CELL_END => {
                 paragraphs.push(std::mem::take(&mut line).into_paragraph());
             }
@@ -311,11 +338,61 @@ fn story_paragraphs(chars: &[DocChar], hidden: impl Fn(u32) -> bool) -> Vec<Para
     paragraphs
 }
 
-/// A footnote or endnote: where its reference is, its label, and its text.
+/// A footnote, endnote or comment: where its reference is, its label, and its text.
 struct Note {
     cp: u32,
     label: String,
     text: Paragraph,
+    comment: Option<Comment>,
+}
+
+/// The data element of a footnote or endnote reference (`FRD`).
+const FRD_SIZE: usize = 2;
+
+/// The data element of a comment reference (`ATRDPre10`): the writer's initials in 20 bytes,
+/// then the index of their name.
+const ATRD_SIZE: usize = 30;
+const ATRD_IBST: usize = 20;
+
+/// Who wrote each comment, in the order of the references `refs`: the names are length-prefixed
+/// UTF-16 strings (`GrpXstAtnOwners`), one after the other.
+fn comment_authors(table: &[u8], refs: FcLcb, owners: FcLcb) -> Vec<Option<String>> {
+    let range = |at: FcLcb| {
+        let start = at.fc as usize;
+        let end = start.checked_add(at.lcb as usize)?;
+        table.get(start..end)
+    };
+    let u16_at = |data: &[u8], at: usize| {
+        let bytes = data.get(at..at + 2)?;
+        Some(u16::from_le_bytes([bytes[0], bytes[1]]))
+    };
+    let mut names = Vec::new();
+    let mut rest = range(owners).unwrap_or_default();
+    while let Some(units) = u16_at(rest, 0) {
+        let Some(name) = rest.get(2..2 + usize::from(units) * 2) else {
+            break;
+        };
+        rest = &rest[2 + name.len()..];
+        let name: Vec<u16> = name
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .copied()
+            .map(u16::from_le_bytes)
+            .collect();
+        names.push(String::from_utf16_lossy(&name).trim().to_string());
+    }
+    let count = plc_positions(table, refs, ATRD_SIZE)
+        .len()
+        .saturating_sub(1);
+    let data = range(refs).unwrap_or_default();
+    (0..count)
+        .map(|i| {
+            let index = u16_at(data, 4 * (count + 1) + i * ATRD_SIZE + ATRD_IBST)?;
+            let name = names.get(usize::from(index))?;
+            (!name.is_empty()).then(|| name.clone())
+        })
+        .collect()
 }
 
 /// The character positions of a `PLC` whose data elements are `data_size` bytes each — its
@@ -342,7 +419,7 @@ fn plc_positions(table: &[u8], plc: FcLcb, data_size: usize) -> Vec<u32> {
 /// paragraph marks read as spaces.
 fn note_text(chars: &[DocChar], hidden: impl Fn(u32) -> bool) -> Paragraph {
     let mut out = Line::default();
-    for c in chars {
+    for c in without_instructions(chars) {
         match c.ch {
             // A mark between two paragraphs keeps them apart, whether or not it is shown.
             PARAGRAPH_END | CELL_END | LINE_BREAK => out.push(' ', false),
@@ -494,7 +571,7 @@ impl<'a> Assembler<'a> {
                 }
                 PICTURE => self.picture(c.fc),
                 DRAWN_OBJECT => self.floating(c.cp, c.fc),
-                NOTE_REFERENCE => {
+                NOTE_REFERENCE | COMMENT_REFERENCE => {
                     if let Some(note) = self.notes.iter().find(|n| n.cp == c.cp) {
                         self.flush_run();
                         let mut run = TextRun::note_reference(note.label.clone());
@@ -503,8 +580,8 @@ impl<'a> Assembler<'a> {
                     }
                 }
                 OPTIONAL_HYPHEN => {}
-                // Anchors of pictures, drawn objects, comment references, and other control
-                // characters carry no text.
+                // Anchors of pictures and drawn objects, and other control characters, carry no
+                // text.
                 ch if ch != '\t' && ch != NON_BREAKING_HYPHEN && (ch as u32) < 0x20 => {}
                 ch => self.push_char(ch, c.fc),
             }

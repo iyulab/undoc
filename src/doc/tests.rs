@@ -91,6 +91,10 @@ struct Options {
     formats: Vec<(&'static str, Vec<u8>)>,
     /// Footnote texts, referenced in order by the `\u{02}` marks in the main story.
     footnotes: Vec<&'static str>,
+    /// Comments, referenced in order by the `\u{05}` marks in the main story: who wrote each
+    /// (an index into the names), and what it says.
+    comments: Vec<(u16, &'static str)>,
+    comment_authors: Vec<&'static str>,
     /// The number format of the document's one list's levels (0 decimal, 0x17 bullet).
     list_nfc: u8,
     /// The number text of every level of the list (`xst`), as UTF-16 units.
@@ -217,6 +221,16 @@ fn build(paras: &[Para], opts: Options) -> Vec<u8> {
         text.push('\r');
     }
     let ccp_ftn = text.chars().count() - ccp_text;
+    // The comment story comes after the footnotes, the headers being none.
+    let comments_at = ccp_text + ccp_ftn;
+    let mut comment_starts = Vec::new();
+    for (_, comment) in &opts.comments {
+        comment_starts.push(text.chars().count() - comments_at);
+        text.push('\u{05}');
+        text.push_str(comment);
+        text.push('\r');
+    }
+    let ccp_atn = text.chars().count() - comments_at;
     let note_refs: Vec<usize> = text
         .chars()
         .take(ccp_text)
@@ -388,6 +402,37 @@ fn build(paras: &[Para], opts: Options) -> Vec<u8> {
     }
     let fnd_txt_len = table.len() - fnd_txt_at;
 
+    // Comment references (CPs + 30-byte ATRDPre10s), text ranges, and the writers' names.
+    let and_ref_at = table.len();
+    if !opts.comments.is_empty() {
+        let marks = text.chars().take(ccp_text).enumerate();
+        for (cp, _) in marks.filter(|(_, c)| *c == '\u{05}') {
+            le32(&mut table, cp as u32);
+        }
+        le32(&mut table, ccp_text as u32);
+        for (author, _) in &opts.comments {
+            table.extend_from_slice(&[0u8; 20]);
+            le16(&mut table, *author);
+            table.extend_from_slice(&[0u8; 8]);
+        }
+    }
+    let and_txt_at = table.len();
+    if !opts.comments.is_empty() {
+        for start in &comment_starts {
+            le32(&mut table, *start as u32);
+        }
+        le32(&mut table, ccp_atn as u32);
+        le32(&mut table, ccp_atn as u32 + 1);
+    }
+    let owners_at = table.len();
+    for name in &opts.comment_authors {
+        le16(&mut table, name.encode_utf16().count() as u16);
+        for unit in name.encode_utf16() {
+            le16(&mut table, unit);
+        }
+    }
+    let owners_end = table.len();
+
     // One nine-level list (PlfLst: count, LSTF; its LVLs follow), and one override.
     let lst_at = table.len();
     le16(&mut table, 1);
@@ -482,6 +527,7 @@ fn build(paras: &[Para], opts: Options) -> Vec<u8> {
     let rg_lw = at + 2;
     wd[rg_lw + 12..rg_lw + 16].copy_from_slice(&(ccp_text as u32).to_le_bytes());
     wd[rg_lw + 16..rg_lw + 20].copy_from_slice(&(ccp_ftn as u32).to_le_bytes());
+    wd[rg_lw + 28..rg_lw + 32].copy_from_slice(&(ccp_atn as u32).to_le_bytes());
     at = rg_lw + 88;
     wd[at..at + 2].copy_from_slice(&93u16.to_le_bytes());
     let rg_fc_lcb = at + 2;
@@ -493,6 +539,9 @@ fn build(paras: &[Para], opts: Options) -> Vec<u8> {
     pair(1, stsh_at, stsh_len);
     pair(2, fnd_ref_at, fnd_ref_len);
     pair(3, fnd_txt_at, fnd_txt_len);
+    pair(4, and_ref_at, and_txt_at - and_ref_at);
+    pair(5, and_txt_at, owners_at - and_txt_at);
+    pair(36, owners_at, owners_end - owners_at);
     pair(12, chpx_plc_at, chpx_plc_len);
     pair(13, papx_at, papx_len);
     pair(33, clx_at, clx_len);
@@ -1083,6 +1132,37 @@ fn footnotes_are_referenced_inline_and_written_at_the_end() {
             ("2", vec!["Second source.".to_string()]),
         ]
     );
+}
+
+#[test]
+fn comments_are_notes_that_say_who_wrote_them() {
+    let doc = parse(
+        &[p("Due\u{05} Friday\u{02}\u{05}, or later\u{05}.")],
+        Options {
+            footnotes: vec!["Source."],
+            comments: vec![
+                (1, "Which\rFriday?"),
+                (0, ""),
+                (9, "\u{13} AUTHOR \u{14}Unknown\u{15} writer"),
+            ],
+            comment_authors: vec!["First", "Reviewer"],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    // The second comment has no text, so nothing refers to it.
+    assert_eq!(paragraphs(&doc), ["Due[^c1] Friday[^1], or later[^c3]."]);
+    let md = crate::render::to_markdown(&doc, &crate::render::RenderOptions::default()).unwrap();
+    for note in [
+        "[^1]: Source.",
+        "[^c1]: Comment by Reviewer: Which Friday?",
+        "[^c3]: Comment: Unknown writer",
+    ] {
+        assert!(md.contains(note), "{note}: {md}");
+    }
+    let notes = doc.sections[0].content.iter();
+    let notes = notes.filter(|block| matches!(block, Block::Note { .. }));
+    assert_eq!(notes.count(), 3, "one for each that says something");
 }
 
 #[test]

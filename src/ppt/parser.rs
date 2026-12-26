@@ -6,8 +6,8 @@ use std::io::Read;
 use crate::detect::FormatType;
 use crate::error::{Error, Result};
 use crate::model::{
-    Block, Cell, Document, HeadingLevel, Paragraph, Resource, Row, Section, Table, TextRun,
-    Visibility,
+    Block, Cell, Document, HeadingLevel, Paragraph, Resource, Row, Section, SlideComment, Table,
+    TextRun, Visibility,
 };
 use crate::officeart::{self, ShapePicture};
 
@@ -54,6 +54,11 @@ const MAX_GROUP_DEPTH: u8 = 16;
 const RT_EX_HYPERLINK: u16 = 0x0FD7;
 const RT_EX_HYPERLINK_ATOM: u16 = 0x0FD3;
 const RT_CSTRING: u16 = 0x0FBA;
+/// A slide's tags for one version of the application, and the comments among them.
+const RT_PROG_TAGS: u16 = 0x1388;
+const RT_PROG_BINARY_TAG: u16 = 0x138A;
+const RT_BINARY_TAG_DATA_BLOB: u16 = 0x138B;
+const RT_COMMENT10: u16 = 0x2EE0;
 const RT_INTERACTIVE_INFO_ATOM: u16 = 0x0FF3;
 const RT_TX_INTERACTIVE_INFO_ATOM: u16 = 0x0FDF;
 /// `CString` instance holding an `ExHyperlink`'s target.
@@ -353,6 +358,7 @@ impl PptParser {
                     section.notes = Some(paragraphs);
                 }
             }
+            section.comments = comments_on(&stream, slide);
             doc.add_section(section);
         }
         Ok(doc)
@@ -366,6 +372,48 @@ fn is_hidden(stream: &[u8], slide: Header) -> bool {
         .find(|h| h.kind == RT_SLIDE_SHOW_SLIDE_INFO_ATOM)
         .and_then(|atom| stream[atom.start..atom.end].get(10))
         .is_some_and(|flags| flags & SLIDE_HIDDEN != 0)
+}
+
+/// The comments on a slide ([MS-PPT] 2.5.23, `Comment10Container`): strings told apart by their
+/// instance, 0 the writer's name and 1 the text.
+fn comments_on(stream: &[u8], slide: Header) -> Vec<SlideComment> {
+    let inside = |records: Vec<Header>, kind: u16| -> Vec<Header> {
+        records
+            .into_iter()
+            .filter(|h| h.kind == kind)
+            .flat_map(|h| children(stream, h.start, h.end))
+            .collect()
+    };
+    let mut records = children(stream, slide.start, slide.end);
+    for kind in [RT_PROG_TAGS, RT_PROG_BINARY_TAG, RT_BINARY_TAG_DATA_BLOB] {
+        records = inside(records, kind);
+    }
+    records
+        .into_iter()
+        .filter(|h| h.kind == RT_COMMENT10)
+        .filter_map(|comment| {
+            let strings = children(stream, comment.start, comment.end);
+            let string = |instance: u16| {
+                let atom = strings
+                    .iter()
+                    .find(|h| h.kind == RT_CSTRING && h.instance == instance)?;
+                let units: Vec<u16> = stream[atom.start..atom.end]
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .copied()
+                    .map(u16::from_le_bytes)
+                    .collect();
+                let text = String::from_utf16_lossy(&units).replace('\r', "\n");
+                let text = text.trim();
+                (!text.is_empty()).then(|| text.to_string())
+            };
+            Some(SlideComment {
+                author: string(0),
+                text: string(1)?,
+            })
+        })
+        .collect()
 }
 
 /// Hyperlink targets by id, from the document's external object list.

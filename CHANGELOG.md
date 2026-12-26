@@ -11,10 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Comments on a Word document's text are read.** Each is a note where the commented text ends, with who wrote it:
   `Due Friday[^c0]` and `[^c0]: Comment by Reviewer: Which Friday?`; `Block::Note` has a `comment` for one, in the
-  JSON too. They were left out without a word. `.docx`; those of a `.doc` are not read yet.
+  JSON too. They were left out without a word. `.docx` and `.doc` (Word 97 and later).
 - **Comments on a slide are read**, with who wrote each: `Section::comments`, and a `> **Comments:**` list after the slide.
   Replies follow the comment they answer. Both the comments of ECMA-376 and the threaded ones later versions write.
-  `.pptx`; those of a `.ppt` are not read yet.
+  `.pptx` and `.ppt`.
 - `RenderOptions::include_comments` (on by default), `--no-comments`, `include_comments` in the C ABI, C# and Python:
   leave comments out, those of a worksheet's cells and of slides too.
 
@@ -26,6 +26,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The paragraphs and lines of a footnote or an endnote are set apart by a space. Two paragraphs ran together as one word.
   `.docx`.
+- **A field in a footnote or an endnote is its result**, `19/11/2010`; its instruction, `DATE \* MERGEFORMAT`, was written
+  too. `.doc`.
+- **A `.doc` has no footnote more than it refers to.** What follows the last footnote could be written as one.
 - **Tables nested in tables are read once.** Each level read all of those inside it again. `.docx`.
 
 ## [0.37.0] - 2026-12-26

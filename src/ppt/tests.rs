@@ -48,6 +48,25 @@ fn show_info(hidden: bool) -> [u8; 16] {
     info
 }
 
+/// A slide's tags: those of another version, then the comments.
+fn comment_tags(comments: &[(&str, &str)]) -> Vec<u8> {
+    let string = |instance, text: &str| {
+        let data: Vec<u8> = text.encode_utf16().flat_map(|u| u.to_le_bytes()).collect();
+        record(0, instance, 0x0FBA, &data)
+    };
+    let comments: Vec<Vec<u8>> = comments
+        .iter()
+        .map(|(author, text)| {
+            let strings = [string(0, author), string(1, text), string(2, "X")];
+            container(0x2EE0, 0, &strings)
+        })
+        .collect();
+    let tag =
+        |name, data: &[u8]| container(0x138A, 0, &[string(0, name), record(0, 0, 0x138B, data)]);
+    let tags = [tag("___PPT9", &[]), tag("___PPT10", &comments.concat())];
+    container(0x1388, 0, &tags)
+}
+
 /// A slide: its outline texts (kind, text), the shapes on it in drawing order, and notes.
 struct Slide {
     outline: Vec<(u32, &'static str)>,
@@ -57,6 +76,8 @@ struct Slide {
     links: Vec<(usize, u32, u32, &'static str)>,
     /// Whether the show passes over it.
     hidden: bool,
+    /// Comments on it: who wrote each, and what it says.
+    comments: Vec<(&'static str, &'static str)>,
 }
 
 enum Shape {
@@ -216,6 +237,7 @@ fn build_with(slides: &[Slide], encrypted: bool, store: &[Entry]) -> Vec<u8> {
                     record(0, 0, 0x03EF, &atom),
                     record(0, 0, 0x03F9, &show_info(slide.hidden)),
                     drawing,
+                    comment_tags(&slide.comments),
                 ],
             ),
         ));
@@ -310,6 +332,7 @@ fn slides_read_in_order_with_titles_as_headings_and_text_boxes_in_drawing_order(
                 shapes: vec![Shape::Outline(0), Shape::Outline(1)],
                 notes: None,
                 hidden: false,
+                comments: vec![],
                 links: vec![],
             },
             Slide {
@@ -321,6 +344,7 @@ fn slides_read_in_order_with_titles_as_headings_and_text_boxes_in_drawing_order(
                 ],
                 notes: Some("Mention the one-off."),
                 hidden: false,
+                comments: vec![],
                 links: vec![],
             },
         ],
@@ -362,6 +386,7 @@ fn outline_text_no_shape_references_is_still_read() {
             shapes: vec![],
             notes: None,
             hidden: false,
+            comments: vec![],
             links: vec![],
         }],
         false,
@@ -380,6 +405,7 @@ fn a_vertical_tab_breaks_a_line_within_a_paragraph() {
             shapes: vec![Shape::TextBox("one\u{0B}two")],
             notes: None,
             hidden: false,
+            comments: vec![],
             links: vec![],
         }],
         false,
@@ -415,6 +441,7 @@ fn the_library_entry_points_read_a_ppt() {
             shapes: vec![Shape::Outline(0)],
             notes: None,
             hidden: false,
+            comments: vec![],
             links: vec![],
         }],
         false,
@@ -432,6 +459,7 @@ fn a_linked_range_becomes_a_link_run() {
             shapes: vec![Shape::Outline(0)],
             notes: None,
             hidden: false,
+            comments: vec![],
             links: vec![(0, 4, 12, "https://example.com/")],
         }],
         false,
@@ -489,6 +517,7 @@ fn a_picture_shape_becomes_an_image_between_the_texts_drawn_around_it() {
             ],
             notes: None,
             hidden: false,
+            comments: vec![],
             links: vec![],
         }],
         false,
@@ -525,6 +554,7 @@ fn a_picture_on_several_slides_is_one_resource() {
         shapes: vec![Shape::Picture(1, alt)],
         notes: None,
         hidden: false,
+        comments: vec![],
         links: vec![],
     };
     let doc = PptParser::from_bytes(build_with(
@@ -559,6 +589,7 @@ fn an_emptied_slot_or_a_missing_entry_shows_no_picture() {
             ],
             notes: None,
             hidden: false,
+            comments: vec![],
             links: vec![],
         }],
         false,
@@ -580,6 +611,7 @@ fn a_picture_renders_as_an_image_in_markdown() {
             shapes: vec![Shape::Picture(1, Some("Org chart"))],
             notes: None,
             hidden: false,
+            comments: vec![],
             links: vec![],
         }],
         false,
@@ -626,6 +658,7 @@ fn slide_with(shapes: Vec<Shape>) -> Slide {
         shapes,
         notes: None,
         hidden: false,
+        comments: vec![],
         links: vec![],
     }
 }
@@ -819,4 +852,35 @@ fn a_slide_the_show_passes_over_is_marked() {
     assert_eq!(states, [Visibility::Visible, Visibility::Hidden]);
     assert_eq!(texts(&doc.sections[1])[0].0, "backup");
     assert!(!doc.plain_text().contains("backup"));
+}
+
+#[test]
+fn comments_on_a_slide_are_read_with_who_wrote_them() {
+    let mut slide = slide_with(vec![Shape::TextBox("Agenda")]);
+    slide.comments = vec![
+        ("Reviewer", "First line\r\rand another"),
+        ("", "Unsigned"),
+        ("X", ""),
+    ];
+    let doc = PptParser::from_bytes(build(&[slide], false))
+        .unwrap()
+        .parse()
+        .unwrap();
+    let comments: Vec<_> = doc.sections[0]
+        .comments
+        .iter()
+        .map(|c| (c.author.as_deref(), c.text.as_str()))
+        .collect();
+    assert_eq!(
+        comments,
+        [
+            (Some("Reviewer"), "First line\n\nand another"),
+            (None, "Unsigned")
+        ]
+    );
+    let md = crate::render::to_markdown(&doc, &crate::render::RenderOptions::default()).unwrap();
+    assert!(
+        md.contains("> - Reviewer: First line and another\n> - Unsigned"),
+        "{md}"
+    );
 }

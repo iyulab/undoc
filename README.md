@@ -836,7 +836,7 @@ shows it, and the commands report it on standard error. `RenderOptions::with_inc
 | Hidden rows and columns | -- | **written**: filters and outlines hide them too; in the JSON a `visibility` of the row, `hidden` or `filtered`, and the table's `hidden_columns` | -- |
 | Hidden shapes and pictures | left out, counted in `.docx` (not charts); **written** in `.doc` | left out, counted in `.xlsx` (pictures; text in shapes is not read) | left out, counted in `.pptx`; **written** in `.ppt` |
 | Deleted text of tracked changes | left out unless `RevisionHandling` asks for it; not counted | -- | -- |
-| Comments | **written** in `.docx`, as footnotes; in the JSON a `Note` with a `comment`; not read in `.doc` | **written**, after the text of their cell; in the JSON a `comment` of the cell, apart from its text, and not in CSV | **written** in `.pptx`, after the slide; in the JSON the `comments` of the slide; not read in `.ppt` |
+| Comments | **written**, as footnotes; in the JSON a `Note` with a `comment` (not read in a Word 6.0/95 `.doc`) | **written**, after the text of their cell; in the JSON a `comment` of the cell, apart from its text, and not in CSV | **written**, after the slide; in the JSON the `comments` of the slide |
 | Speaker notes | -- | -- | **written** |
 
 Text that only looks hidden -- white on white, too small to read, covered by a picture -- is written like

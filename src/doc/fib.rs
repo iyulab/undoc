@@ -38,11 +38,14 @@ const FIB_BASE_LEN: usize = 32;
 const PAIR_STSHF: usize = 1;
 const PAIR_PLCFFND_REF: usize = 2;
 const PAIR_PLCFFND_TXT: usize = 3;
+const PAIR_PLCFAND_REF: usize = 4;
+const PAIR_PLCFAND_TXT: usize = 5;
 const PAIR_PLCF_HDD: usize = 11;
 const PAIR_PLCF_BTE_CHPX: usize = 12;
 const PAIR_PLCF_BTE_PAPX: usize = 13;
 const PAIR_STTBF_FFN: usize = 15;
 const PAIR_CLX: usize = 33;
+const PAIR_GRP_XST_ATN_OWNERS: usize = 36;
 const PAIR_PLC_SPA_MOM: usize = 40;
 const PAIR_PLCFEND_REF: usize = 46;
 const PAIR_PLCFEND_TXT: usize = 47;
@@ -112,6 +115,10 @@ pub(super) struct Fib {
     pub plcffnd_txt: FcLcb,
     pub plcfend_ref: FcLcb,
     pub plcfend_txt: FcLcb,
+    /// Comment reference positions, with who wrote each; text ranges; and the writers' names.
+    pub plcfand_ref: FcLcb,
+    pub plcfand_txt: FcLcb,
+    pub grp_xst_atn_owners: FcLcb,
     /// The style sheet (`STSH`).
     pub stshf: FcLcb,
     /// The font table (`SttbfFfn`).
@@ -200,6 +207,9 @@ pub(super) fn parse(word_document: &[u8]) -> Result<Format> {
         plcffnd_txt: pair(PAIR_PLCFFND_TXT)?,
         plcfend_ref: pair(PAIR_PLCFEND_REF)?,
         plcfend_txt: pair(PAIR_PLCFEND_TXT)?,
+        plcfand_ref: pair(PAIR_PLCFAND_REF)?,
+        plcfand_txt: pair(PAIR_PLCFAND_TXT)?,
+        grp_xst_atn_owners: pair(PAIR_GRP_XST_ATN_OWNERS)?,
         stshf: pair(PAIR_STSHF)?,
         sttbf_ffn: pair(PAIR_STTBF_FFN)?,
         plcf_hdd: pair(PAIR_PLCF_HDD)?,
