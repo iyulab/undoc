@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `.pptx` and `.ppt`.
 - `RenderOptions::include_comments` (on by default), `--no-comments`, `include_comments` in the C ABI, C# and Python:
   leave comments out, those of a worksheet's cells and of slides too.
+- **A cell that holds text has `displayed` too** where its number format shows something else: `No. A-1` for `A-1` under
+  `"No. "@`, an empty string under `;;;`. `.xlsx` and `.xls`.
 
 ### Changed
 
@@ -24,6 +26,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A character a workbook writes as `_xHHHH_` is that character.** A line break saved as CR LF came out as
+  `one_x000D_` and a new line, a tab as `_x0009_`, and a text that says `_x000D_` as `_x005F_x000D_`. In cells, the text a
+  formula gives, comments and sheet names. `.xlsx`.
 - The paragraphs and lines of a footnote or an endnote are set apart by a space. Two paragraphs ran together as one word.
   `.docx`.
 - **A field in a footnote or an endnote is its result**, `19/11/2010`; its instruction, `DATE \* MERGEFORMAT`, was written

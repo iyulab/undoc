@@ -32,6 +32,19 @@ impl From<String> for CellValue {
 }
 
 impl CellValue {
+    /// A text under its cell's `format`.
+    pub(crate) fn text(text: String, format: &NumberFormat) -> Self {
+        Self {
+            // Space a format sets round the text is its place in the cell, not another text.
+            displayed: format
+                .code
+                .displayed_text(&text)
+                .filter(|shown| shown.trim() != text.trim()),
+            text,
+            ..Self::default()
+        }
+    }
+
     /// A number under its cell's `format`; `stored` is the number as the file has it.
     pub(crate) fn number(value: f64, stored: &str, format: &NumberFormat, date1904: bool) -> Self {
         let (written, as_number) = format.write(value, date1904);

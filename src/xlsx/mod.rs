@@ -20,5 +20,6 @@
 mod parser;
 mod shared_strings;
 mod styles;
+mod xstring;
 
 pub use parser::XlsxParser;

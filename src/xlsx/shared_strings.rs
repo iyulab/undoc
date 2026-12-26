@@ -1,8 +1,7 @@
 //! XLSX shared strings parsing.
 
-use std::borrow::Cow;
-
-use crate::decode::{decode_text_lossy, normalize_line_endings, resolve_general_ref};
+use super::xstring::decode_xstring;
+use crate::decode::{decode_text_lossy, resolve_general_ref};
 use crate::error::Result;
 
 /// The most characters Excel lets a cell hold (Excel specifications and limits: 32,767). A shared
@@ -58,8 +57,7 @@ impl SharedStrings {
                         // Collapse CR that re-entered via &#13;/&#xD; refs (Excel
                         // in-cell breaks); a CRLF pair arrives as two refs, so the
                         // whole accumulated string is normalized once here.
-                        let mut text =
-                            normalize_line_endings(Cow::Borrowed(&current_text)).into_owned();
+                        let mut text = decode_xstring(&current_text);
                         if let Some((end, _)) = text.char_indices().nth(MAX_CELL_CHARS) {
                             text.truncate(end);
                         }

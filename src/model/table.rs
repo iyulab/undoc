@@ -75,8 +75,9 @@ pub struct Cell {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub number: Option<f64>,
 
-    /// What the sheet shows for the number, where that is not the cell's text: the text keeps the
-    /// digits its format rounds off, `86.9166666666667%` under a format that shows `86.9%`. `None`
+    /// What the sheet shows, where that is not the cell's text: the text keeps the digits its
+    /// format rounds off, `86.9166666666667%` under a format that shows `86.9%`, and is a text the
+    /// cell holds without what the format puts around it; empty where the sheet shows nothing. `None`
     /// also where the format does not say what is shown: `General`, whose digits follow the width
     /// of the column, a fraction, a date or a time in its own form.
     #[serde(default, skip_serializing_if = "Option::is_none")]

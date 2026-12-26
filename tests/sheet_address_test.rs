@@ -195,3 +195,41 @@ fn a_cell_says_what_the_sheet_shows_where_its_text_does_not() {
     let json = doc.to_json().unwrap();
     assert_eq!(json.matches("\"displayed\"").count(), 3, "{json}");
 }
+
+/// A character XML cannot hold is written `_xHHHH_` in a workbook, a line end saved as CR LF with
+/// it: the text is the character, wherever a cell's or a comment's text is written.
+#[test]
+fn an_escaped_character_in_a_cell_or_a_comment_is_the_character() {
+    let doc = workbook(
+        concat!(
+            r#"<row r="1"><c r="A1" t="inlineStr"><is><t>School_x000D_&#10;number</t></is></c>"#,
+            r#"<c r="B1" t="str"><f>A1</f><v>Noise_x000D_3 times</v></c>"#,
+            r#"<c r="C1" t="inlineStr"><is><t>as is _x005F_x000D_</t></is></c></row>"#
+        ),
+        &[("A1", "Asked_x000D_&#10;again")],
+    );
+    let Some(Block::Table(table)) = doc.sections[0].content.first() else {
+        panic!("no table");
+    };
+    let cells = &table.rows[0].cells;
+    let texts: Vec<String> = cells.iter().map(|c| c.plain_text()).collect();
+    assert_eq!(texts, ["School\nnumber", "Noise\n3 times", "as is _x000D_"]);
+    assert_eq!(cells[0].comment.as_deref(), Some("Asked\nagain"));
+}
+
+/// A format can put words around a text or hide it, as it can a number.
+#[test]
+fn a_text_under_a_format_says_what_the_sheet_shows() {
+    let formats = ["&quot;No. &quot;@", ";;;", "0.00", "@", "@\\ \\ "];
+    let row: String = (0..formats.len())
+        .map(|style| format!(r#"<c s="{style}" t="inlineStr"><is><t>A-1</t></is></c>"#))
+        .collect();
+    let doc = workbook_with_formats(&format!(r#"<row r="1">{row}</row>"#), &[], &formats);
+    let Some(Block::Table(table)) = doc.sections[0].content.first() else {
+        panic!("no table");
+    };
+    let cells = &table.rows[0].cells;
+    assert!(cells.iter().all(|c| c.plain_text() == "A-1"));
+    let shown: Vec<_> = cells.iter().map(|c| c.displayed.as_deref()).collect();
+    assert_eq!(shown, [Some("No. A-1"), Some(""), None, None, None]);
+}

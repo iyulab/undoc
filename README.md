@@ -855,7 +855,8 @@ A stored number has the 15 digits a worksheet has: 128.61368999999999 is `128.61
 sheet shows it, `#REF!`.
 
 Where the sheet shows a number otherwise than the text has it -- rounded, with an exponent, not at all -- the JSON has
-that as the cell's `displayed`: `25%` beside the text `25.34%`. A cell without it shows its text, except where a file
+that as the cell's `displayed`: `25%` beside the text `25.34%`. So it is for a cell that holds text: `No. A-1` beside
+`A-1` under `"No. "@`, and an empty string under `;;;`. A cell without it shows its text, except where a file
 does not settle what is seen: a number under `General`, which is cut to the column's width, or under a fraction, a
 date and a time, and the red that alone tells a negative number (its sign is written). A currency sign that follows the
 reader's own settings is left out.

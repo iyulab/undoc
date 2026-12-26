@@ -16,6 +16,7 @@ use std::path::Path;
 
 use super::shared_strings::SharedStrings;
 use super::styles::Styles;
+use super::xstring::decode_xstring;
 use crate::cell_number::{CellValue, NumberFormat};
 
 /// Sheet info from workbook.xml.
@@ -121,7 +122,9 @@ impl XlsxParser {
                         // writer bound to the relationships namespace.
                         match attr.key.local_name().as_ref() {
                             "name" => {
-                                name = crate::decode::attr_value(&attr);
+                                // The tab shows a name on one line.
+                                name = decode_xstring(&crate::decode::attr_value(&attr))
+                                    .replace('\n', " ");
                             }
                             "sheetId" => {
                                 sheet_id = attr.value.to_string();
@@ -719,6 +722,9 @@ impl XlsxParser {
         cell_type: Option<&str>,
         style_index: Option<usize>,
     ) -> Result<CellValue> {
+        let format = style_index
+            .map(|i| self.styles.number_format(i))
+            .unwrap_or(NumberFormat::general());
         let text = match cell_type {
             Some("s") => {
                 // Shared string index
@@ -734,12 +740,8 @@ impl XlsxParser {
                 }
             }
             Some("b") => {
-                // Boolean
-                if value == "1" {
-                    Ok("TRUE".to_string())
-                } else {
-                    Ok("FALSE".to_string())
-                }
+                let shown = if value == "1" { "TRUE" } else { "FALSE" };
+                return Ok(shown.to_string().into());
             }
             Some("e") => {
                 // Error
@@ -748,22 +750,16 @@ impl XlsxParser {
                     ..CellValue::from(value.to_string())
                 });
             }
-            Some("str") | Some("inlineStr") => {
-                // Inline string
-                Ok(value.to_string())
-            }
+            Some("str") | Some("inlineStr") => Ok(decode_xstring(value)),
             _ => {
                 // Number or general: the format says what the number is.
-                let format = style_index
-                    .map(|i| self.styles.number_format(i))
-                    .unwrap_or(NumberFormat::general());
                 let Some(number) = value.parse::<f64>().ok().filter(|n| n.is_finite()) else {
                     return Ok(value.to_string().into());
                 };
                 return Ok(CellValue::number(number, value, format, self.date1904));
             }
         };
-        text.map(CellValue::from)
+        text.map(|text| CellValue::text(text, format))
     }
 
     /// Parse `<hyperlinks>` section from worksheet XML and resolve URLs via sheet rels.
@@ -913,8 +909,7 @@ impl XlsxParser {
                     match local.as_ref() {
                         "comment" => {
                             if !current_ref.is_empty() && !current_text.is_empty() {
-                                let text = normalize_line_endings(Cow::Borrowed(&current_text))
-                                    .into_owned();
+                                let text = decode_xstring(&current_text);
                                 comments.insert(current_ref.clone(), text);
                             }
                             in_comment = false;

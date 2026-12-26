@@ -41,6 +41,25 @@ impl CellFormat {
     pub(crate) fn displayed(&self, value: f64) -> Option<String> {
         write(&self.sections, value, Digits::Rounded)
     }
+
+    /// `text` as the sheet shows it: by the fourth section, or a last one before it that has an
+    /// `@`, with the text in the place of each. `None` where no section is for text, which is then
+    /// shown as it is.
+    pub(crate) fn displayed_text(&self, text: &str) -> Option<String> {
+        let section = match self.sections.get(3) {
+            Some(fourth) => fourth,
+            None => self.sections.last().filter(|s| s.text)?,
+        };
+        if section.unknown || section.parts.contains(&Part::General) {
+            return None;
+        }
+        let shown = section.parts.iter().filter_map(|part| match part {
+            Part::Literal(literal) => Some(literal.as_str()),
+            Part::Text => Some(text),
+            _ => None,
+        });
+        Some(shown.collect())
+    }
 }
 
 /// What becomes of the digits a format has no place for.
@@ -131,6 +150,8 @@ enum Part {
     Percent,
     /// The number as it is.
     General,
+    /// `@`: the text as it is.
+    Text,
     /// `E+` or `E-`: the exponent follows, a plus written before it or not.
     Exponent(char),
 }
@@ -233,7 +254,10 @@ impl Section {
                 '.' => section.parts.push(Part::Point),
                 ',' => section.parts.push(Part::Comma),
                 '%' => section.parts.push(Part::Percent),
-                '@' => section.text = true,
+                '@' => {
+                    section.text = true;
+                    section.parts.push(Part::Text);
+                }
                 // A fraction, whose bottom is digits or places for them.
                 '/' if section.parts.iter().any(|p| matches!(p, Part::Digit(_))) => slash = true,
                 'G' | 'g' if chars.as_str().to_ascii_lowercase().starts_with("eneral") => {
@@ -389,7 +413,7 @@ fn fill(
         match part {
             Part::Literal(text) => out.push_str(text),
             Part::Percent => out.push('%'),
-            Part::Comma | Part::Exponent(_) => {}
+            Part::Comma | Part::Exponent(_) | Part::Text => {}
             Part::General => {
                 out.push_str(if whole.is_empty() { "0" } else { &whole });
                 if !fraction.is_empty() {
@@ -515,6 +539,29 @@ mod tests {
     fn check(cases: &[(&str, f64, &str)]) {
         for &(code, value, want) in cases {
             assert_eq!(write(code, value).as_deref(), Some(want), "{code} {value}");
+        }
+    }
+
+    #[test]
+    fn a_text_is_shown_by_the_section_for_it() {
+        for (code, shown) in [
+            ("\"No. \"@", Some("No. A-1")),
+            ("0;-0;0;\"<\"@\">\"", Some("<A-1>")),
+            ("@", Some("A-1")),
+            ("@@", Some("A-1A-1")),
+            ("yyyy/m/d;@", Some("A-1")),
+            // Four sections and nothing in the one for text, or no text in it.
+            (";;;", Some("")),
+            ("0;0;0;", Some("")),
+            ("0;0;0;\"text\"", Some("text")),
+            // No section for text.
+            ("General", None),
+            ("0.00", None),
+            (";;", None),
+            ("0;0;0;General", None),
+        ] {
+            let format = CellFormat::read(code);
+            assert_eq!(format.displayed_text("A-1").as_deref(), shown, "{code}");
         }
     }
 

@@ -127,6 +127,11 @@ impl Globals {
         }
     }
 
+    /// A text under its cell's format.
+    fn words(&self, text: &str, fmt: Fmt) -> CellValue {
+        CellValue::text(normalize_breaks(text), self.number_format(fmt))
+    }
+
     /// A number the way its cell's format has it written, otherwise the shortest decimal that
     /// reads back as the same value.
     fn number(&self, value: f64, fmt: Fmt) -> CellValue {
@@ -524,7 +529,7 @@ fn read_sheet(stream: &[u8], offset: usize, globals: &Globals) -> Result<crate::
         }
     }
     // A FORMULA whose cached result is a string leaves it to the STRING record that follows.
-    let mut pending_string: Option<(u16, u16)> = None;
+    let mut pending_string: Option<((u16, u16), Fmt)> = None;
     let mut links: HashMap<(u16, u16), String> = HashMap::new();
     // BIFF8: a comment's text sits in the TXO after the OBJ that names it; its NOTE, which
     // says which cell it belongs to, comes at the end of the sheet.
@@ -555,27 +560,28 @@ fn read_sheet(stream: &[u8], offset: usize, globals: &Globals) -> Result<crate::
         let mut c = Cursor::new(&record.segments);
         match record.kind {
             rec::LABELSST if biff == Biff::V8 => {
-                let (row, col, _) = cell_head(&mut c, biff)?;
+                let (row, col, fmt) = cell_head(&mut c, biff)?;
                 let index = c.u32()? as usize;
                 let text = globals.strings.get(index).cloned().ok_or_else(|| {
                     Error::InvalidData(format!(
                         "Excel workbook: shared string index out of range: {index}"
                     ))
                 })?;
-                cells.insert((row, col), text.into());
+                cells.insert((row, col), globals.words(&text, fmt));
             }
             rec::LABEL | rec::RSTRING if biff >= Biff::V3 => {
-                let (row, col, _) = cell_head(&mut c, biff)?;
+                let (row, col, fmt) = cell_head(&mut c, biff)?;
                 let text = if biff == Biff::V8 {
                     c.unicode_string()?
                 } else {
                     globals.text(&c.byte_string16()?)
                 };
-                cells.insert((row, col), text.into());
+                cells.insert((row, col), globals.words(&text, fmt));
             }
             rec::LABEL_BIFF2 if biff == Biff::V2 => {
-                let (row, col, _) = cell_head(&mut c, biff)?;
-                cells.insert((row, col), globals.text(&c.byte_string8()?).into());
+                let (row, col, fmt) = cell_head(&mut c, biff)?;
+                let text = globals.text(&c.byte_string8()?);
+                cells.insert((row, col), globals.words(&text, fmt));
             }
             rec::NUMBER if biff >= Biff::V3 => {
                 let (row, col, fmt) = cell_head(&mut c, biff)?;
@@ -614,7 +620,7 @@ fn read_sheet(stream: &[u8], offset: usize, globals: &Globals) -> Result<crate::
                 }
                 if value[6] == 0xFF && value[7] == 0xFF {
                     match value[0] {
-                        0 => pending_string = Some((row, col)),
+                        0 => pending_string = Some(((row, col), fmt)),
                         1 => {
                             cells.insert((row, col), bool_text(value[2] != 0).into());
                         }
@@ -628,18 +634,19 @@ fn read_sheet(stream: &[u8], offset: usize, globals: &Globals) -> Result<crate::
                 }
             }
             rec::STRING if biff >= Biff::V3 => {
-                if let Some(at) = pending_string.take() {
+                if let Some((at, fmt)) = pending_string.take() {
                     let text = if biff == Biff::V8 {
                         c.unicode_string()?
                     } else {
                         globals.text(&c.byte_string16()?)
                     };
-                    cells.insert(at, text.into());
+                    cells.insert(at, globals.words(&text, fmt));
                 }
             }
             rec::STRING_BIFF2 if biff == Biff::V2 => {
-                if let Some(at) = pending_string.take() {
-                    cells.insert(at, globals.text(&c.byte_string8()?).into());
+                if let Some((at, fmt)) = pending_string.take() {
+                    let text = globals.text(&c.byte_string8()?);
+                    cells.insert(at, globals.words(&text, fmt));
                 }
             }
             rec::BOOLERR | rec::BOOLERR_BIFF2
@@ -749,7 +756,7 @@ fn read_sheet(stream: &[u8], offset: usize, globals: &Globals) -> Result<crate::
             current_row = Some(row);
         }
         // Same shape as the .xlsx reader: the value's run carries the link.
-        let mut runs = vec![TextRun::plain(normalize_breaks(&value.text))];
+        let mut runs = vec![TextRun::plain(value.text)];
         runs[0].hyperlink = links.get(&(row, col)).cloned();
         let cell = Cell {
             content: vec![Paragraph {
