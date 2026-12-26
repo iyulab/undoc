@@ -1403,22 +1403,17 @@ impl DocxParser {
     /// -- the same reading the body's paragraphs get, links, tracked changes, notes and all -- and
     /// its nested tables recursively.
     fn parse_table(&mut self, xml: &str) -> Result<Table> {
-        self.parse_table_at(xml, 0)
-    }
-
-    /// [`Self::parse_table`] for a table nested `depth` tables deep.
-    #[allow(clippy::only_used_in_recursion)] // &self needed for recursive nested table parsing
-    fn parse_table_at(&mut self, xml: &str, depth: u32) -> Result<Table> {
-        if depth > MAX_TABLE_NESTING {
-            return Err(Error::InvalidData(format!(
-                "tables are nested more than {MAX_TABLE_NESTING} deep"
-            )));
-        }
-        let mut table = Table::new();
         let mut reader = crate::decode::reader_for(xml);
         // Don't trim text - preserve whitespace from xml:space="preserve" elements
         reader.config_mut().trim_text(false);
+        self.read_table(&mut reader, 0)
+    }
 
+    /// Reads the table `reader` is in, `depth` tables deep, up to its end tag. A table nested in
+    /// one of its cells is read where it stands, so however deep the nesting, the XML is read
+    /// once; one nested deeper than [`MAX_TABLE_NESTING`] is passed over.
+    fn read_table(&mut self, reader: &mut quick_xml::Reader<&[u8]>, depth: u32) -> Result<Table> {
+        let mut table = Table::new();
         let mut buf = Vec::new();
         let mut in_row = false;
         let mut in_cell = false;
@@ -1441,24 +1436,15 @@ impl DocxParser {
         let mut col_cursor = 0usize;
         let mut vmerge_origins: HashMap<usize, (usize, usize)> = HashMap::new();
 
-        // Track nested table depth (0 = we're at the main table level)
-        // 1+ = we're inside a nested table and should collect its XML
-        let mut nested_table_depth: u32 = 0;
-        let mut nested_table_xml = String::new();
+        // The table elements open: this one, and any written outside a cell, whose rows are taken
+        // as this one's. A nested table's own start tag has been read already.
+        let mut open_tables = u32::from(depth > 0);
 
         loop {
             match reader.read_event_into(&mut buf) {
                 Ok(quick_xml::events::Event::Start(ref e)) => {
                     let name = e.name();
 
-                    // If we're inside a nested table, just collect XML
-                    if nested_table_depth > 0 {
-                        push_start_tag(&mut nested_table_xml, e);
-                        if name.as_ref() == "w:tbl" {
-                            nested_table_depth += 1;
-                        }
-                        continue;
-                    }
                     if in_paragraph {
                         if name.as_ref() == "w:p" {
                             para_depth += 1;
@@ -1469,11 +1455,14 @@ impl DocxParser {
 
                     match name.as_ref() {
                         "w:tbl" if in_cell => {
-                            // Start collecting nested table
-                            nested_table_depth = 1;
-                            nested_table_xml.clear();
-                            nested_table_xml.push_str("<w:tbl>");
+                            if depth < MAX_TABLE_NESTING {
+                                cell_nested_tables.push(self.read_table(reader, depth + 1)?);
+                            } else {
+                                let end = e.to_end().into_owned();
+                                reader.read_to_end_into(end.name(), &mut Vec::new())?;
+                            }
                         }
+                        "w:tbl" => open_tables += 1,
                         "w:tr" => {
                             in_row = true;
                             current_row = Some(Row {
@@ -1506,11 +1495,6 @@ impl DocxParser {
                 Ok(quick_xml::events::Event::Empty(ref e)) => {
                     let name = e.name();
 
-                    // If we're inside a nested table, just collect XML
-                    if nested_table_depth > 0 {
-                        push_empty_tag(&mut nested_table_xml, e);
-                        continue;
-                    }
                     if in_paragraph {
                         push_empty_tag(&mut paragraph_xml, e);
                         continue;
@@ -1544,9 +1528,7 @@ impl DocxParser {
                 }
                 Ok(quick_xml::events::Event::Text(ref e)) => {
                     let text = escape_xml(&crate::decode::decode_text_lossy(e));
-                    if nested_table_depth > 0 {
-                        nested_table_xml.push_str(&text);
-                    } else if in_paragraph {
+                    if in_paragraph {
                         paragraph_xml.push_str(&text);
                     }
                 }
@@ -1554,32 +1536,13 @@ impl DocxParser {
                 // re-parse of the collected XML decodes them again.
                 Ok(quick_xml::events::Event::GeneralRef(ref e)) => {
                     let text = escape_xml(&crate::decode::resolve_general_ref(e));
-                    if nested_table_depth > 0 {
-                        nested_table_xml.push_str(&text);
-                    } else if in_paragraph {
+                    if in_paragraph {
                         paragraph_xml.push_str(&text);
                     }
                 }
                 Ok(quick_xml::events::Event::End(ref e)) => {
                     let name = e.name();
 
-                    // If we're inside a nested table, collect XML and check for end
-                    if nested_table_depth > 0 {
-                        push_end_tag(&mut nested_table_xml, name.as_ref());
-                        if name.as_ref() == "w:tbl" {
-                            nested_table_depth -= 1;
-                            if nested_table_depth == 0 {
-                                // Finished collecting nested table - parse recursively
-                                let nested_xml = std::mem::take(&mut nested_table_xml);
-                                if let Ok(nested_table) =
-                                    self.parse_table_at(&nested_xml, depth + 1)
-                                {
-                                    cell_nested_tables.push(nested_table);
-                                }
-                            }
-                        }
-                        continue;
-                    }
                     if in_paragraph {
                         if name.as_ref() == "w:p" && para_depth == 0 {
                             paragraph_xml.push_str("</w:p>");
@@ -1605,6 +1568,12 @@ impl DocxParser {
                     }
 
                     match name.as_ref() {
+                        "w:tbl" => {
+                            open_tables = open_tables.saturating_sub(1);
+                            if open_tables == 0 {
+                                break;
+                            }
+                        }
                         "w:tr" => {
                             if let Some(mut row) = current_row.take() {
                                 row.is_header = is_header_row;

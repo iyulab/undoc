@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The paragraphs and lines of a footnote or an endnote are set apart by a space. Two paragraphs ran together as one word.
   `.docx`.
+- **Tables nested in tables are read once.** Each level read all of those inside it again. `.docx`.
 
 ## [0.37.0] - 2026-12-26
 
