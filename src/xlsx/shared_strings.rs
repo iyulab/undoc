@@ -29,6 +29,7 @@ impl SharedStrings {
         let mut buf = Vec::new();
         let mut in_si = false;
         let mut in_t = false;
+        let mut in_phonetic = false;
         let mut current_text = String::new();
 
         loop {
@@ -38,11 +39,19 @@ impl SharedStrings {
                         in_si = true;
                         current_text.clear();
                     }
-                    "t" if in_si => {
+                    // How the text is read aloud (ECMA-376 Part 1, 18.4.6), not the text.
+                    "rPh" => in_phonetic = true,
+                    "t" if in_si && !in_phonetic => {
                         in_t = true;
                     }
                     _ => {}
                 },
+                // An empty string is one of the table all the same.
+                Ok(quick_xml::events::Event::Empty(e))
+                    if e.name().local_name().as_ref() == "si" =>
+                {
+                    strings.push(String::new());
+                }
                 Ok(quick_xml::events::Event::Text(e)) if in_t => {
                     let text = decode_text_lossy(&e);
                     current_text.push_str(&text);
@@ -64,6 +73,7 @@ impl SharedStrings {
                         strings.push(text);
                         in_si = false;
                     }
+                    "rPh" => in_phonetic = false,
                     "t" => {
                         in_t = false;
                     }
@@ -131,6 +141,22 @@ mod tests {
         assert_eq!(ss.get(0).unwrap().chars().count(), MAX_CELL_CHARS);
         assert_eq!(ss.get(1).unwrap().chars().count(), MAX_CELL_CHARS);
         assert_eq!(ss.get(1), Some(at_limit.as_str()));
+    }
+
+    #[test]
+    fn how_a_string_is_read_aloud_is_not_its_text() {
+        let xml = r#"<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><si><t>静岡県</t><rPh sb="0" eb="3"><t>シズオカケン</t></rPh><phoneticPr fontId="2"/></si><si><r><t>대한</t></r><rPh sb="0" eb="2"><t>윗</t></rPh><r><t>민국</t></r><rPh sb="2" eb="4"><t>주</t></rPh></si></sst>"#;
+        let ss = SharedStrings::parse(xml).unwrap();
+        assert_eq!(ss.get(0), Some("静岡県"));
+        assert_eq!(ss.get(1), Some("대한민국"));
+    }
+
+    #[test]
+    fn an_empty_string_keeps_its_place() {
+        let xml = r#"<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><si><t>a</t></si><si/><si><t>b</t></si></sst>"#;
+        let ss = SharedStrings::parse(xml).unwrap();
+        assert_eq!(ss.get(1), Some(""));
+        assert_eq!(ss.get(2), Some("b"));
     }
 
     #[test]

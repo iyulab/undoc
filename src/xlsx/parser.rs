@@ -16,6 +16,7 @@ use std::path::Path;
 
 use super::shared_strings::SharedStrings;
 use super::styles::Styles;
+use super::threaded;
 use super::xstring::decode_xstring;
 use crate::cell_number::{CellValue, NumberFormat};
 
@@ -491,6 +492,7 @@ impl XlsxParser {
         let mut in_row = false;
         let mut in_cell = false;
         let mut in_value = false;
+        let mut in_phonetic = false;
         let mut current_cell_type: Option<String> = None;
         let mut current_cell_ref: Option<String> = None;
         let mut current_cell_style: Option<usize> = None;
@@ -536,7 +538,9 @@ impl XlsxParser {
                             has_value = true;
                         }
                         "f" if in_cell => has_formula = true,
-                        "t" if in_cell => {
+                        // How the text is read aloud (ECMA-376 Part 1, 18.4.6), not the text.
+                        "rPh" => in_phonetic = true,
+                        "t" if in_cell && !in_phonetic => {
                             // Inline string
                             in_value = true;
                         }
@@ -644,6 +648,7 @@ impl XlsxParser {
                     "v" | "t" => {
                         in_value = false;
                     }
+                    "rPh" => in_phonetic = false,
                     _ => {}
                 },
                 Ok(quick_xml::events::Event::Eof) => break,
@@ -863,6 +868,7 @@ impl XlsxParser {
         let mut in_comment = false;
         let mut in_text = false;
         let mut in_t = false;
+        let mut in_phonetic = false;
         let mut current_ref = String::new();
         let mut current_text = String::new();
 
@@ -884,17 +890,9 @@ impl XlsxParser {
                         "text" if in_comment => {
                             in_text = true;
                         }
-                        "t" if in_text => {
-                            in_t = true;
-                            // Separate consecutive <t> runs with a space. This must
-                            // happen at the run boundary, not per Text event: under
-                            // quick-xml 0.40+ a single <t> is fragmented into
-                            // Text/GeneralRef events, and joining those with spaces
-                            // would corrupt the text (e.g. "A &amp; B" → "A &  B").
-                            if !current_text.is_empty() {
-                                current_text.push(' ');
-                            }
-                        }
+                        // How the text is read aloud (ECMA-376 Part 1, 18.4.6), not the text.
+                        "rPh" => in_phonetic = true,
+                        "t" if in_text && !in_phonetic => in_t = true,
                         _ => {}
                     }
                 }
@@ -919,6 +917,7 @@ impl XlsxParser {
                         "text" => {
                             in_text = false;
                         }
+                        "rPh" => in_phonetic = false,
                         "t" => {
                             in_t = false;
                         }
@@ -945,17 +944,29 @@ impl XlsxParser {
         sheet_rels: &HashMap<String, (String, String)>,
         sheet_dir: &str,
     ) -> Result<HashMap<String, String>> {
-        // Look for a relationship whose type contains "comments"
+        let mut comments = HashMap::new();
         for (rel_type, target) in sheet_rels.values() {
             if !rel_type.contains("comments") {
                 continue;
             }
             let comments_path = Self::resolve_relative_path(sheet_dir, target);
             if let Some(comments_xml) = container.read_xml_optional(&comments_path)? {
-                return Ok(Self::parse_comments_xml(&comments_xml));
+                comments = Self::parse_comments_xml(&comments_xml);
+                break;
             }
         }
-        Ok(HashMap::new())
+        // A thread says what its cell's ordinary comment repeats after a notice.
+        for (rel_type, target) in sheet_rels.values() {
+            if !rel_type.ends_with("/threadedComment") {
+                continue;
+            }
+            let path = Self::resolve_relative_path(sheet_dir, target);
+            if let Some(xml) = container.read_xml_optional(&path)? {
+                let persons = threaded::read_persons(container)?;
+                comments.extend(threaded::read_threads(&xml, &persons)?);
+            }
+        }
+        Ok(comments)
     }
 
     /// Parse drawing images linked to a sheet.
@@ -3431,15 +3442,17 @@ mod tests {
 
     #[test]
     fn test_parse_comments_xml_multiple_runs() {
-        // Comment with multiple <r><t>...</t></r> runs should concatenate text
+        // The runs of a comment are one text, as those of a cell are.
         let xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
             <comments xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
                 <authors><author>Author</author></authors>
                 <commentList>
                     <comment ref="C3" authorId="0">
                         <text>
-                            <r><t>First part</t></r>
-                            <r><t>Second part</t></r>
+                            <r><t>First pa</t></r>
+                            <r><t>rt:</t></r>
+                            <r><t xml:space="preserve"> second part</t></r>
+                            <rPh sb="0" eb="1"><t>aloud</t></rPh>
                         </text>
                     </comment>
                 </commentList>
@@ -3447,7 +3460,7 @@ mod tests {
 
         let comments = XlsxParser::parse_comments_xml(xml);
         assert_eq!(comments.len(), 1);
-        assert_eq!(comments.get("C3").unwrap(), "First part Second part");
+        assert_eq!(comments.get("C3").unwrap(), "First part: second part");
     }
 
     #[test]

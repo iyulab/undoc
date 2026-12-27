@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.38.1] - 2026-12-27
+
+### Fixed
+
+- **How a cell's text is read aloud is not part of it.** A workbook written with a Japanese input method keeps the
+  reading beside the text, and `削除` came out as `削除サクジョ`. In cells and comments, `.xlsx`; `.xls` was right.
+- **A threaded comment is what its people wrote**, `Kim: Which city?`, a line for each reply. It was the notice for versions
+  of Excel that do not know threads, `[Threaded comment] Your version of Excel allows you to…`, with the text after it.
+- The runs of a comment are joined as they are written. A space was put between them, inside a word whose
+  parts are formatted differently.
+- An empty entry of the shared strings, `<si/>`, keeps its place. Each cell that uses a later entry had the text of the
+  one after it.
+
 ## [0.38.0] - 2026-12-26
 
 ### Added
