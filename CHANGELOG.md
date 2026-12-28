@@ -12,6 +12,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **What the output leaves out, in one list**: `Document::omissions()`, `undoc_omissions` in C, `omissions` in Python, `GetOmissions()` in C#
   and `omissions()` in JavaScript. An entry says why (`hidden`), how much, whether it was `lost` -- the document
   shows it and it could not be read -- and which option decides it. `unpdf`, `undoc` and `unhwp` report it in one shape.
+  Text that tracked changes delete is in it as `deleted`.
+- **How many hidden rows and columns the output holds**: `rows`, `filtered_rows` and `columns` of `hidden_content()`, in every
+  binding, on standard error from the commands and in `undoc info`. They are written with the rest, and Markdown did not
+  say so.
+
+### Changed
+
+- `HiddenContent::is_empty` is `false` for a workbook that only hides rows or columns.
 
 ### Fixed
 

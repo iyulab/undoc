@@ -1,9 +1,9 @@
-//! What a document holds but does not show: hidden text, shapes, sheets and slides.
+//! What a document holds but does not show: hidden text, shapes, sheets, slides, rows and columns.
 //!
 //! The model keeps it, marked ([`TextStyle::hidden`], [`InlineImage::hidden`],
 //! [`Section::visibility`]); the renderers leave it out unless
 //! [`RenderOptions::include_hidden`](crate::render::RenderOptions::include_hidden) asks for it,
-//! and [`Document::hidden_content`] says how much of it there is.
+//! rows and columns aside, and [`Document::hidden_content`] says how much of it there is.
 
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -11,7 +11,7 @@ use std::ops::AddAssign;
 
 use serde::{Deserialize, Serialize};
 
-use super::{Block, Document, Paragraph, Resource, Section, Table, TextRun};
+use super::{Block, Document, Paragraph, Resource, RevisionType, Section, Table, TextRun};
 
 /// Whether a sheet or a slide is shown by the application that opens the document.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -58,6 +58,11 @@ impl RowVisibility {
 }
 
 /// How much of a document, or of one section, is hidden.
+///
+/// Hidden sections, text and pictures are left out unless
+/// [`RenderOptions::include_hidden`](crate::render::RenderOptions::include_hidden) asks for them.
+/// Hidden rows and columns are always written, so that a sum still stands under what it sums; a
+/// reader of the output alone cannot tell them from the others.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HiddenContent {
     /// Hidden sheets or slides. What they hold is not counted again below.
@@ -66,12 +71,26 @@ pub struct HiddenContent {
     pub characters: usize,
     /// Hidden pictures, and those standing in hidden text, in the sections that are shown.
     pub images: usize,
+    /// Rows hidden or folded away in the sheets that are shown. **Written.**
+    #[serde(default)]
+    pub rows: usize,
+    /// Rows a filter in force leaves out of view in the sheets that are shown. **Written.**
+    #[serde(default)]
+    pub filtered_rows: usize,
+    /// Hidden columns in the sheets that are shown. **Written.**
+    #[serde(default)]
+    pub columns: usize,
 }
 
 impl HiddenContent {
     /// Whether nothing is hidden.
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
+    }
+
+    /// Whether some of it is left out by default.
+    fn is_left_out(&self) -> bool {
+        self.sections > 0 || self.characters > 0 || self.images > 0
     }
 }
 
@@ -80,11 +99,15 @@ impl AddAssign for HiddenContent {
         self.sections += other.sections;
         self.characters += other.characters;
         self.images += other.images;
+        self.rows += other.rows;
+        self.filtered_rows += other.filtered_rows;
+        self.columns += other.columns;
     }
 }
 
 impl Document {
-    /// How much of the document is hidden: what the renderers leave out by default.
+    /// How much of the document is hidden, both what the renderers leave out by default and what
+    /// they write: see [`HiddenContent`].
     pub fn hidden_content(&self) -> HiddenContent {
         let mut total = HiddenContent::default();
         for section in &self.sections {
@@ -93,14 +116,29 @@ impl Document {
         total
     }
 
+    /// Characters of the text that tracked changes delete or move away, without what is hidden
+    /// besides.
+    pub(super) fn deleted_characters(&self) -> usize {
+        let mut count = 0;
+        for section in self.sections.iter().filter(|s| s.visibility.is_visible()) {
+            section.visit_paragraphs(&mut |para| {
+                let deleted =
+                    |run: &&TextRun| run.revision == RevisionType::Deleted && !run.style.hidden;
+                let runs = para.runs.iter().filter(deleted);
+                count += runs.map(|run| run.text.chars().count()).sum::<usize>();
+            });
+        }
+        count
+    }
+
     /// The document as the renderers write it: without what is hidden, or, with
     /// `include_hidden`, with it as ordinary content. Hidden sections stay in place, empty, so
     /// that the others keep their numbers.
     ///
-    /// Borrowed where nothing is hidden. Otherwise a copy whose resources are described but
+    /// Borrowed where there is nothing to leave out. Otherwise a copy whose resources are described but
     /// carry no data.
     pub fn as_rendered(&self, include_hidden: bool) -> Cow<'_, Document> {
-        if self.hidden_content().is_empty() {
+        if !self.hidden_content().is_left_out() {
             return Cow::Borrowed(self);
         }
         // The renderers name resources; they do not read them.
@@ -148,12 +186,20 @@ impl Section {
             }
             found.images += para.images.iter().filter(|image| image.hidden).count();
         });
+        for block in &self.content {
+            if let Block::Table(table) = block {
+                let rows = |state| table.rows.iter().filter(|r| r.visibility == state).count();
+                found.rows += rows(RowVisibility::Hidden);
+                found.filtered_rows += rows(RowVisibility::Filtered);
+                found.columns += table.hidden_columns.len();
+            }
+        }
         found
     }
 
     /// The section as the renderers write it: see [`Document::as_rendered`].
     pub fn as_rendered(&self, include_hidden: bool) -> Cow<'_, Section> {
-        if self.hidden_content().is_empty() {
+        if !self.hidden_content().is_left_out() {
             return Cow::Borrowed(self);
         }
         if include_hidden {

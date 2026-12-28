@@ -528,7 +528,14 @@ class TestHiddenContent:
         doc = parse_bytes(create_docx_with_body_bytes(self._BODY))
         assert doc.to_markdown().strip() == "shown"
         assert doc.to_markdown(include_hidden=True).strip() == "shownsecret"
-        assert doc.hidden_content == {"sections": 0, "characters": 6, "images": 0}
+        assert doc.hidden_content == {
+            "sections": 0,
+            "characters": 6,
+            "images": 0,
+            "rows": 0,
+            "filtered_rows": 0,
+            "columns": 0,
+        }
         assert doc.omissions == [
             {
                 "reason": "hidden",

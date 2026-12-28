@@ -19,7 +19,26 @@ public sealed class HiddenContent
     [JsonPropertyName("images")]
     public int Images { get; init; }
 
+    /// <summary>
+    /// Rows hidden or folded away in the sheets that are shown. They are written with the rest.
+    /// </summary>
+    [JsonPropertyName("rows")]
+    public int Rows { get; init; }
+
+    /// <summary>
+    /// Rows a filter leaves out of view in the sheets that are shown. They are written with the rest.
+    /// </summary>
+    [JsonPropertyName("filtered_rows")]
+    public int FilteredRows { get; init; }
+
+    /// <summary>
+    /// Hidden columns in the sheets that are shown. They are written with the rest.
+    /// </summary>
+    [JsonPropertyName("columns")]
+    public int Columns { get; init; }
+
     /// <summary>Whether nothing is hidden.</summary>
     [JsonIgnore]
-    public bool IsEmpty => Sections == 0 && Characters == 0 && Images == 0;
+    public bool IsEmpty => Sections == 0 && Characters == 0 && Images == 0
+        && Rows == 0 && FilteredRows == 0 && Columns == 0;
 }

@@ -34,8 +34,10 @@ impl OfficeDocument {
         undoc::render::to_json(&self.inner, JsonFormat::Compact).map_err(undoc_error)
     }
 
-    /// How much of the document is hidden, as JSON: `{"sections","characters","images"}`.
-    /// Markdown and text leave it out; JSON has it, marked.
+    /// How much of the document is hidden, as JSON:
+    /// `{"sections","characters","images","rows","filtered_rows","columns"}`. Markdown and text
+    /// leave the first three out; hidden rows, filtered rows and hidden columns of a sheet are
+    /// written with the rest. JSON has all of it, marked.
     #[wasm_bindgen(js_name = hiddenContent)]
     pub fn hidden_content(&self) -> Result<String, JsValue> {
         serde_json::to_string(&self.inner.hidden_content()).map_err(json_error)
@@ -43,7 +45,7 @@ impl OfficeDocument {
 
     /// What the output leaves out, as a JSON array of
     /// `{"reason","unit","count","lost","option"}`: the hidden sheets, slides, text and
-    /// pictures. `lost` is true where the document shows it and it could not be read.
+    /// pictures, and the text that tracked changes delete. `lost` is true where the document shows it and it could not be read.
     pub fn omissions(&self) -> Result<String, JsValue> {
         serde_json::to_string(&self.inner.omissions()).map_err(json_error)
     }

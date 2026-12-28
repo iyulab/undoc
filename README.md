@@ -9,6 +9,8 @@
 
 A high-performance Rust library for extracting content from Microsoft Office documents (DOCX, XLSX, PPTX, and the 97-2003 DOC, XLS and PPT) to Markdown, plain text, and JSON.
 
+Background article: [Text out of PDF, office and HWP documents, with the structure kept](https://research.iyulab.com/en/technology/document-parsers/) ([한국어](https://research.iyulab.com/technology/document-parsers/)).
+
 ## Features
 
 - **Multi-format support**: DOCX (Word), XLSX (Excel), PPTX (PowerPoint), and the 97-2003
@@ -828,16 +830,22 @@ tables. Nothing is dropped unsaid: `Document::hidden_content()` counts it in eve
 shows it, and the commands report it on standard error. `RenderOptions::with_include_hidden(true)`, or
 `--include-hidden`, writes it like the rest. `Document::omissions()` (`undoc_omissions` in C, `omissions` in Python and
 JavaScript, `GetOmissions()` in .NET) says the same as a list of `{reason, unit, count, lost, option}`, the shape
-`unpdf` and `unhwp` report what they leave out in; here `reason` is `hidden` and `lost` is `false`.
+`unpdf` and `unhwp` report what they leave out in; here `reason` is `hidden`, or `deleted` for
+the text of tracked changes, and `lost` is `false`.
+
+Hidden rows and columns of a sheet are the exception: they are written, so that a sum still stands under what it sums,
+and nothing in Markdown tells them from the others. `hidden_content()` counts them apart, as `rows`, `filtered_rows` and
+`columns`, and the commands say so on standard error. Look at it before showing the output to someone who should not see
+what the sheet hides.
 
 | | Word (`.docx`, `.doc`) | Excel (`.xlsx`, `.xls`) | PowerPoint (`.pptx`, `.ppt`) |
 |---|---|---|---|
 | Hidden text, by its own formatting or its style | left out, counted | -- | -- |
 | Hidden and very hidden sheets | -- | left out, counted | -- |
 | Hidden slides | -- | -- | left out, counted |
-| Hidden rows and columns | -- | **written**: filters and outlines hide them too; in the JSON a `visibility` of the row, `hidden` or `filtered`, and the table's `hidden_columns` | -- |
+| Hidden rows and columns | -- | **written**, counted: filters and outlines hide them too; in the JSON a `visibility` of the row, `hidden` or `filtered`, and the table's `hidden_columns` | -- |
 | Hidden shapes and pictures | left out, counted in `.docx` (not charts); **written** in `.doc` | left out, counted in `.xlsx` (pictures; text in shapes is not read) | left out, counted in `.pptx`; **written** in `.ppt` |
-| Deleted text of tracked changes | left out unless `RevisionHandling` asks for it; not counted | -- | -- |
+| Deleted text of tracked changes | left out unless `RevisionHandling` asks for it, counted by `omissions()` | -- | -- |
 | Comments | **written**, as footnotes; in the JSON a `Note` with a `comment` (not read in a Word 6.0/95 `.doc`) | **written**, after the text of their cell; in the JSON a `comment` of the cell, apart from its text, and not in CSV | **written**, after the slide; in the JSON the `comments` of the slide |
 | Speaker notes | -- | -- | **written** |
 

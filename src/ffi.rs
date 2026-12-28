@@ -715,10 +715,12 @@ unparser_shared::export_string_getter!(
 
 unparser_shared::export_string_getter!(
     /// Get how much of the document is hidden, as JSON:
-    /// `{"sections","characters","images"}` — the hidden sheets or slides, and the characters
-    /// of hidden text and the pictures in it in the sections that are shown. That is what
-    /// Markdown, text and tables leave out; `include_hidden` keeps it in Markdown, and JSON
-    /// always has it, marked.
+    /// `{"sections","characters","images","rows","filtered_rows","columns"}` — the hidden sheets
+    /// or slides, and the characters of hidden text and the pictures in it in the sections that
+    /// are shown. That is what Markdown, text and tables leave out; `include_hidden` keeps it in
+    /// Markdown, and JSON always has it, marked. The hidden rows, the rows a filter leaves out of
+    /// view and the hidden columns of the sheets are written with the rest: only this count and
+    /// JSON tell them.
     ///
     /// # Safety
     ///
@@ -745,7 +747,8 @@ unparser_shared::export_free_string!(
 
 unparser_shared::export_string_getter!(
     /// What the output leaves out, as a JSON array of
-    /// {"reason","unit","count","lost","option"}: the hidden sheets, slides, text and pictures.
+    /// {"reason","unit","count","lost","option"}: the hidden sheets, slides, text and pictures,
+    /// and the text that tracked changes delete.
     /// "lost" is true where the document shows it and it could not be read; "option" names the
     /// option that decides it, or is null. An array without entries means that nothing is known
     /// to be missing. Treat a "reason" or "unit" you do not know as a generic "left out".
@@ -1318,7 +1321,7 @@ mod tests {
         assert!(!doc.is_null());
         assert_eq!(
             take_string(unsafe { undoc_hidden_content(doc) }),
-            r#"{"sections":0,"characters":6,"images":0}"#
+            r#"{"sections":0,"characters":6,"images":0,"rows":0,"filtered_rows":0,"columns":0}"#
         );
         let with = |options: &str| {
             let options = CString::new(options).unwrap();

@@ -31,6 +31,8 @@ pub struct Omission {
 pub enum OmissionReason {
     /// The document hides it.
     Hidden,
+    /// A tracked change deletes it, or moves it away.
+    Deleted,
 }
 
 /// What an [`Omission`] counts. Serialized as a stable `snake_case` string.
@@ -47,23 +49,32 @@ pub enum OmissionUnit {
 }
 
 impl Document {
-    /// What Markdown, text and tables leave out unless asked for it: see [`Omission`]. The same
-    /// facts as [`Document::hidden_content`]; JSON has all of it, marked.
+    /// What Markdown, text and tables leave out unless asked for it: see [`Omission`]. JSON has all
+    /// of it, marked. Hidden rows and columns are written, so they are not in the list:
+    /// [`Document::hidden_content`] counts them.
     pub fn omissions(&self) -> Vec<Omission> {
+        use OmissionReason::{Deleted, Hidden};
         let hidden = self.hidden_content();
         [
-            (OmissionUnit::Sections, hidden.sections),
-            (OmissionUnit::Characters, hidden.characters),
-            (OmissionUnit::Images, hidden.images),
+            (Hidden, OmissionUnit::Sections, hidden.sections),
+            (Hidden, OmissionUnit::Characters, hidden.characters),
+            (Hidden, OmissionUnit::Images, hidden.images),
+            (Deleted, OmissionUnit::Characters, self.deleted_characters()),
         ]
         .into_iter()
-        .filter(|&(_, count)| count > 0)
-        .map(|(unit, count)| Omission {
-            reason: OmissionReason::Hidden,
+        .filter(|&(_, _, count)| count > 0)
+        .map(|(reason, unit, count)| Omission {
+            reason,
             unit,
             count,
             lost: false,
-            option: Some("include_hidden".to_string()),
+            option: Some(
+                match reason {
+                    Hidden => "include_hidden",
+                    Deleted => "revision_handling",
+                }
+                .to_string(),
+            ),
         })
         .collect()
     }
@@ -71,11 +82,11 @@ impl Document {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Block, Paragraph, Section, TextRun, Visibility};
+    use super::super::{Block, Paragraph, RevisionType, Section, TextRun, Visibility};
     use super::*;
 
     #[test]
-    fn what_is_hidden_has_a_line_to_each_unit() {
+    fn what_is_hidden_or_deleted_has_a_line_to_each_unit() {
         let mut shown = Section::new(0);
         let mut run = TextRun::plain("secret");
         run.style.hidden = true;
@@ -84,6 +95,16 @@ mod tests {
         shown.content.push(Block::Paragraph(para));
         let mut hidden = Section::new(1);
         hidden.visibility = Visibility::Hidden;
+        let mut changed = Paragraph::new();
+        for (text, revision) in [
+            ("old", RevisionType::Deleted),
+            ("new", RevisionType::Inserted),
+        ] {
+            let mut run = TextRun::plain(text);
+            run.revision = revision;
+            changed.runs.push(run);
+        }
+        shown.content.push(Block::Paragraph(changed));
 
         let mut doc = Document::new();
         assert_eq!(doc.omissions(), []);
@@ -93,6 +114,7 @@ mod tests {
             serde_json::json!([
                 {"reason": "hidden", "unit": "sections", "count": 1, "lost": false, "option": "include_hidden"},
                 {"reason": "hidden", "unit": "characters", "count": 6, "lost": false, "option": "include_hidden"},
+                {"reason": "deleted", "unit": "characters", "count": 3, "lost": false, "option": "revision_handling"},
             ])
         );
     }

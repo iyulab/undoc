@@ -237,10 +237,12 @@ char* undoc_tables(const UndocDocument* doc, int tsv);
 
 /**
  * How much of the document is hidden, as a JSON object
- * {"sections","characters","images"}: the hidden sheets or slides, and the
- * characters of hidden text and the pictures in it in the sections that are
- * shown. That is what Markdown, text and tables leave out; "include_hidden"
- * keeps it in Markdown, and JSON always has it, marked.
+ * {"sections","characters","images","rows","filtered_rows","columns"}: the
+ * hidden sheets or slides, and the characters of hidden text and the pictures in
+ * it in the sections that are shown. That is what Markdown, text and tables leave
+ * out; "include_hidden" keeps it in Markdown, and JSON always has it, marked.
+ * The hidden rows, the rows a filter leaves out of view and the hidden columns of
+ * the sheets are written with the rest: only this count and JSON tell them.
  *
  * @param doc Document handle
  * @return JSON string or NULL on error. Must be freed with undoc_free_string().

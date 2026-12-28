@@ -631,8 +631,11 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             println!("{}: {:?}", "Format".bold(), format);
             println!("{}: {}", "Sections".bold(), doc.sections.len());
             println!("{}: {}", "Resources".bold(), doc.resources.len());
-            if let Some(hidden) = describe_hidden(doc.hidden_content()) {
+            if let Some(hidden) = describe_left_out(doc.hidden_content()) {
                 println!("{}: {}", "Hidden".bold(), hidden);
+            }
+            if let Some(hidden) = describe_written(doc.hidden_content()) {
+                println!("{}: {}", "Hidden in sheets".bold(), hidden);
             }
 
             if let Some(ref title) = doc.metadata.title {
@@ -840,26 +843,41 @@ fn run_convert(p: ConvertParams<'_>) -> Result<(), Box<dyn std::error::Error>> {
 
 /// Say on standard error what the output leaves out, so that nothing is dropped unnoticed and
 /// piped output stays the document alone.
+///
+/// Hidden rows and columns are written, and nothing in the output tells them from the others.
 fn report_hidden(hidden: HiddenContent, included: bool) {
-    if included {
-        return;
+    if let Some(left_out) = describe_left_out(hidden).filter(|_| !included) {
+        eprintln!("Left out hidden content: {left_out} (--include-hidden to keep it)");
     }
-    if let Some(hidden) = describe_hidden(hidden) {
-        eprintln!("Left out hidden content: {hidden} (--include-hidden to keep it)");
+    if let Some(written) = describe_written(hidden) {
+        eprintln!("Wrote what the sheet hides with the rest: {written}");
     }
 }
 
-/// How much is hidden in words, or nothing where nothing is.
-fn describe_hidden(hidden: HiddenContent) -> Option<String> {
-    let parts: Vec<String> = [
+/// How much of what is hidden is left out by default, in words, or nothing where nothing is.
+fn describe_left_out(hidden: HiddenContent) -> Option<String> {
+    counted(&[
         (hidden.sections, "sheet or slide", "sheets or slides"),
         (hidden.characters, "character of text", "characters of text"),
         (hidden.images, "picture", "pictures"),
-    ]
-    .into_iter()
-    .filter(|(n, _, _)| *n > 0)
-    .map(|(n, one, many)| format!("{n} {}", if n == 1 { one } else { many }))
-    .collect();
+    ])
+}
+
+/// How much of what is hidden is written all the same.
+fn describe_written(hidden: HiddenContent) -> Option<String> {
+    counted(&[
+        (hidden.rows, "hidden row", "hidden rows"),
+        (hidden.filtered_rows, "filtered row", "filtered rows"),
+        (hidden.columns, "hidden column", "hidden columns"),
+    ])
+}
+
+fn counted(counts: &[(usize, &str, &str)]) -> Option<String> {
+    let parts: Vec<String> = counts
+        .iter()
+        .filter(|(n, _, _)| *n > 0)
+        .map(|(n, one, many)| format!("{n} {}", if *n == 1 { one } else { many }))
+        .collect();
     (!parts.is_empty()).then(|| parts.join(", "))
 }
 
