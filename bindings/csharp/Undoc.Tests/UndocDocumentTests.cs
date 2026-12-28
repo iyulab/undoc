@@ -478,6 +478,12 @@ public class HiddenContentTests
         Assert.Equal(0, hidden.Sections);
         Assert.Equal(0, hidden.Images);
         Assert.False(hidden.IsEmpty);
+        var omission = Assert.Single(doc.GetOmissions());
+        Assert.Equal("hidden", omission.Reason);
+        Assert.Equal("characters", omission.Unit);
+        Assert.Equal(6, omission.Count);
+        Assert.False(omission.Lost);
+        Assert.Equal("include_hidden", omission.Option);
     }
 
     [Fact]
@@ -486,6 +492,7 @@ public class HiddenContentTests
         NativeTestSupport.EnsureNativeLibraryPrepared();
         using var doc = UndocDocument.ParseBytes(NativeTestSupport.CreateMinimalDocxBytes("All shown"));
         Assert.True(doc.GetHiddenContent().IsEmpty);
+        Assert.Empty(doc.GetOmissions());
     }
 }
 

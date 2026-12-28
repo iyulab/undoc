@@ -826,7 +826,9 @@ Hidden text, shapes, sheets and slides are read and marked in the model and in J
 a picture, `"visibility": "hidden"` on a sheet or slide), and left out of Markdown, plain text and extracted
 tables. Nothing is dropped unsaid: `Document::hidden_content()` counts it in every binding, `undoc info`
 shows it, and the commands report it on standard error. `RenderOptions::with_include_hidden(true)`, or
-`--include-hidden`, writes it like the rest.
+`--include-hidden`, writes it like the rest. `Document::omissions()` (`undoc_omissions` in C, `omissions` in Python and
+JavaScript, `GetOmissions()` in .NET) says the same as a list of `{reason, unit, count, lost, option}`, the shape
+`unpdf` and `unhwp` report what they leave out in; here `reason` is `hidden` and `lost` is `false`.
 
 | | Word (`.docx`, `.doc`) | Excel (`.xlsx`, `.xls`) | PowerPoint (`.pptx`, `.ppt`) |
 |---|---|---|---|

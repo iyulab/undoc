@@ -529,10 +529,20 @@ class TestHiddenContent:
         assert doc.to_markdown().strip() == "shown"
         assert doc.to_markdown(include_hidden=True).strip() == "shownsecret"
         assert doc.hidden_content == {"sections": 0, "characters": 6, "images": 0}
+        assert doc.omissions == [
+            {
+                "reason": "hidden",
+                "unit": "characters",
+                "count": 6,
+                "lost": False,
+                "option": "include_hidden",
+            }
+        ]
 
     def test_nothing_hidden_counts_zero(self):
         doc = parse_bytes(create_minimal_docx_bytes(SAMPLE_TEXT))
         assert not any(doc.hidden_content.values())
+        assert doc.omissions == []
 
 
 class TestResources:

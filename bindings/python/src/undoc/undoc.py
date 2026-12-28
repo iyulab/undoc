@@ -5,7 +5,7 @@ import os
 from dataclasses import dataclass
 from enum import IntEnum
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence, Union
+from typing import Any, Dict, List, Optional, Sequence, Union
 
 from ._native import (
     get_library,
@@ -447,6 +447,21 @@ class Undoc:
         result = _require_result_ptr(
             self._lib, result, "Failed to get hidden content"
         )
+        return json.loads(_copy_and_free_utf8_ptr(self._lib, result))
+
+    @property
+    def omissions(self) -> List[Dict[str, Any]]:
+        """What the output leaves out.
+
+        One ``{"reason", "unit", "count", "lost", "option"}`` to each reason and
+        unit: the hidden sheets, slides, text and pictures. ``lost`` is ``True``
+        where the document shows it and it could not be read, so that the output is
+        incomplete; ``option`` names the option that decides it, or is ``None``. An
+        empty list means that nothing is known to be missing. Treat a ``reason`` or
+        ``unit`` you do not know as a generic "left out".
+        """
+        result = self._lib.undoc_omissions(self._handle)
+        result = _require_result_ptr(self._lib, result, "Failed to get omissions")
         return json.loads(_copy_and_free_utf8_ptr(self._lib, result))
 
     def get_resource_ids(self) -> List[str]:

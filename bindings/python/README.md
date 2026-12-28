@@ -185,6 +185,7 @@ itself, and never `ErrorKind.NONE` (which means success).
 
 #### Tables
 
+- `omissions` - What the output leaves out, as a list of `{"reason", "unit", "count", "lost", "option"}`: the shape `unpdf` and `unhwp` use too. Empty when nothing is known to be missing.
 - `hidden_content` - How much of the document is hidden, and so left out of Markdown, text and tables: `{"sections", "characters", "images"}` — hidden sheets or slides, characters of hidden text, and pictures in it. `to_markdown(include_hidden=True)` keeps it; JSON always has it, marked.
 - `get_tables(tsv=False)` - Every table as CSV (RFC 4180), or tab-separated with `tsv=True`, in reading order: `{"section", "index", "text"}` — the section (a sheet, a slide, a document section), the table's place among that section's tables (from 1), and the text. A table nested in a cell is a table of its own, right after the one that holds it. A merged cell's text is in its top-left position and the positions it covers are empty, so every record has the same number of fields: `pandas.read_csv(io.StringIO(t["text"]))` reads one.
 

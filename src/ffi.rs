@@ -744,6 +744,26 @@ unparser_shared::export_free_string!(
 );
 
 unparser_shared::export_string_getter!(
+    /// What the output leaves out, as a JSON array of
+    /// {"reason","unit","count","lost","option"}: the hidden sheets, slides, text and pictures.
+    /// "lost" is true where the document shows it and it could not be read; "option" names the
+    /// option that decides it, or is null. An array without entries means that nothing is known
+    /// to be missing. Treat a "reason" or "unit" you do not know as a generic "left out".
+    ///
+    /// # Safety
+    ///
+    /// - `doc` must be a valid document handle.
+    /// - Returns null on error. Use `undoc_last_error` to get the error message.
+    /// - The returned string must be freed with `undoc_free_string`.
+    LAST_ERROR,
+    undoc_omissions(doc: UndocDocument),
+    {
+        let document = &(*doc).inner;
+        serde_json::to_string(&document.omissions()).map_err(json_err)
+    }
+);
+
+unparser_shared::export_string_getter!(
     /// Get all resource IDs as a JSON array.
     ///
     /// # Safety

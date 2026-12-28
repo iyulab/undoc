@@ -517,6 +517,26 @@ public class UndocDocument : IDisposable
     }
 
     /// <summary>
+    /// What the output leaves out: the hidden sheets, slides, text and pictures.
+    /// </summary>
+    /// <returns>
+    /// One entry to each reason and unit; none when nothing is known to be missing. The output is
+    /// incomplete when an entry's <see cref="Omission.Lost"/> is set.
+    /// </returns>
+    public Omission[] GetOmissions()
+    {
+        ThrowIfDisposed();
+        var ptr = NativeMethods.undoc_omissions(_handle);
+        var json = CopyAndFreeRequiredNativeUtf8String(
+            ptr,
+            "Failed to get omissions",
+            NativeFailure,
+            NativeMethods.undoc_free_string);
+        return JsonSerializer.Deserialize(json, UndocJsonContext.Default.OmissionArray)
+            ?? throw new UndocException("Failed to deserialize omissions");
+    }
+
+    /// <summary>
     /// Get list of resource IDs in the document.
     /// </summary>
     /// <returns>Array of resource ID strings</returns>

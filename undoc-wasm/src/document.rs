@@ -41,6 +41,13 @@ impl OfficeDocument {
         serde_json::to_string(&self.inner.hidden_content()).map_err(json_error)
     }
 
+    /// What the output leaves out, as a JSON array of
+    /// `{"reason","unit","count","lost","option"}`: the hidden sheets, slides, text and
+    /// pictures. `lost` is true where the document shows it and it could not be read.
+    pub fn omissions(&self) -> Result<String, JsValue> {
+        serde_json::to_string(&self.inner.omissions()).map_err(json_error)
+    }
+
     pub fn format(&self) -> String {
         self.inner.format.extension().to_string()
     }

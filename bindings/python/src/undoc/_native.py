@@ -175,6 +175,9 @@ _lib.undoc_hidden_content.restype = ctypes.c_void_p
 _lib.undoc_free_string.argtypes = [ctypes.c_void_p]
 _lib.undoc_free_string.restype = None
 
+_lib.undoc_omissions.argtypes = [ctypes.c_void_p]
+_lib.undoc_omissions.restype = ctypes.c_void_p
+
 _lib.undoc_get_resource_ids.argtypes = [ctypes.c_void_p]
 _lib.undoc_get_resource_ids.restype = ctypes.c_void_p
 

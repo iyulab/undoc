@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **What the output leaves out, in one list**: `Document::omissions()`, `undoc_omissions` in C, `omissions` in Python, `GetOmissions()` in C#
+  and `omissions()` in JavaScript. An entry says why (`hidden`), how much, whether it was `lost` -- the document
+  shows it and it could not be read -- and which option decides it. `unpdf`, `undoc` and `unhwp` report it in one shape.
+
 ## [0.38.1] - 2026-12-27
 
 ### Fixed

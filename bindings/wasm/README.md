@@ -64,6 +64,7 @@ leaves out (see below) — the error's `kind` then says `UnsupportedFormat` (4).
 | `toMarkdown()` | `string` | Full document as Markdown |
 | `toText()` | `string` | Plain text extraction |
 | `toJson()` | `string` | Structured JSON |
+| `omissions()` | `string` | JSON of what the output leaves out: `[{reason, unit, count, lost, option}]`, empty when nothing is known to be missing |
 | `hiddenContent()` | `string` | JSON of how much is hidden and left out of Markdown and text: `{sections, characters, images}` |
 | `metadata()` | `string` | JSON of title/author/subject etc. |
 
