@@ -679,6 +679,13 @@ fn read_sheet(stream: &[u8], offset: usize, globals: &Globals) -> Result<crate::
                         .push((u32::from(first) + 1, u32::from(last) + 1));
                 }
             }
+            // `fDspZeros` ([MS-XLS] `Window2`), a byte of its own in BIFF2.
+            rec::WINDOW2 if biff >= Biff::V3 => {
+                unshown.zeros = record.data().first().is_some_and(|flags| flags & 0x10 == 0);
+            }
+            rec::WINDOW2_BIFF2 if biff == Biff::V2 => {
+                unshown.zeros = record.data().get(4) == Some(&0);
+            }
             rec::FILTERMODE => unshown.filtered.extend(globals.filters.get(&offset)),
             rec::HLINK if biff == Biff::V8 => {
                 let (top, bottom, left, right) = (c.u16()?, c.u16()?, c.u16()?, c.u16()?);
@@ -748,9 +755,15 @@ fn read_sheet(stream: &[u8], offset: usize, globals: &Globals) -> Result<crate::
         .map(|((row, col), text)| ((row as u32 + 1, col as u32), normalize_breaks(&text)))
         .collect();
 
+    let hides_zeros = unshown.zeros;
     let mut builder = SheetTableBuilder::new(merges, comments, unshown);
     let mut current_row = None;
     for ((row, col), value) in cells {
+        let value = if hides_zeros {
+            value.without_zero()
+        } else {
+            value
+        };
         if current_row != Some(row) {
             builder.start_row(Some(row as u32 + 1));
             current_row = Some(row);

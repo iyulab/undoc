@@ -13,6 +13,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `omissions()` in JavaScript. An entry says why (`hidden`), how much, whether it was `lost` -- the document
   shows it and it could not be read -- and which option decides it. `unpdf`, `undoc` and `unhwp` report it in one shape.
 
+### Fixed
+
+- **A zero in a sheet set to show no zeros is marked as not shown**: its cell's `displayed` is empty, as for a number the
+  format `;;;` hides. The text is still `0`. `.xlsx` and `.xls`.
+
 ## [0.38.1] - 2026-12-27
 
 ### Fixed

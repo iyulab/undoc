@@ -29,6 +29,9 @@ pub(super) const BOOLERR: u16 = 0x0205;
 pub(super) const MERGEDCELLS: u16 = 0x00E5;
 /// A row's properties (BIFF3 and later).
 pub(super) const ROW: u16 = 0x0208;
+/// How the window shows the sheet.
+pub(super) const WINDOW2: u16 = 0x023E;
+pub(super) const WINDOW2_BIFF2: u16 = 0x003E;
 /// The properties of a run of columns.
 pub(super) const COLINFO: u16 = 0x007D;
 /// A defined name.

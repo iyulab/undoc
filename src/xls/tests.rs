@@ -62,6 +62,8 @@ enum C {
     Columns(u16, u16, u8),
     /// The sheet has a filter in force.
     FilterMode,
+    /// A `WINDOW2` record, by its flags.
+    Window(u16),
 }
 
 struct Sheet {
@@ -289,6 +291,10 @@ fn build(book: Book) -> Vec<u8> {
                         .collect();
                     d.extend([*flags, 0, 0, 0]);
                     rec(&mut stream, 0x007D, &d);
+                }
+                C::Window(flags) => {
+                    let d = [&flags.to_le_bytes()[..], &[0u8; 16]].concat();
+                    rec(&mut stream, 0x023E, &d);
                 }
                 C::FilterMode => rec(&mut stream, 0x009B, &[]),
                 C::Merge(top, bottom, left, right) => merges.push([*top, *bottom, *left, *right]),
@@ -840,6 +846,33 @@ fn row_states(
     (table, rows)
 }
 
+/// The window's `fDspZeros` bit is clear where the sheet shows its zeros as empty cells.
+#[test]
+fn a_zero_in_a_sheet_that_shows_none_is_marked_as_not_shown() {
+    for (flags, shown) in [(0x06B6, None), (0x06A6, Some(""))] {
+        let doc = parse(Book {
+            strings: vec!["a"],
+            sheets: vec![Sheet {
+                name: "S",
+                kind: 0,
+                cells: vec![
+                    C::Sst(0, 0, 0),
+                    C::Number(0, 1, 0, 0.0),
+                    C::Number(0, 2, 0, 7.0),
+                    C::Window(flags),
+                ],
+            }],
+            ..Default::default()
+        })
+        .unwrap();
+        let (table, _) = row_states(&doc, 0);
+        let cells = &table.rows[0].cells;
+        assert_eq!(cells[1].plain_text(), "0");
+        let displayed: Vec<_> = cells.iter().map(|c| c.displayed.as_deref()).collect();
+        assert_eq!(displayed, [None, shown, None]);
+    }
+}
+
 #[test]
 fn hidden_rows_and_columns_are_marked_and_kept() {
     let doc = parse(Book {
@@ -872,6 +905,13 @@ fn hidden_rows_and_columns_are_marked_and_kept() {
     assert_eq!(table.rows[1].cells[1].plain_text(), "b");
     // Columns past the table's last are none of its.
     assert_eq!(table.hidden_columns, [2]);
+    let hidden = doc.hidden_content();
+    assert_eq!(
+        (hidden.rows, hidden.filtered_rows, hidden.columns),
+        (2, 0, 1)
+    );
+    // Written, so not among what is left out.
+    assert!(doc.omissions().is_empty());
 }
 
 #[test]

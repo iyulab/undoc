@@ -20,6 +20,8 @@ pub(crate) struct CellValue {
     /// What the sheet shows, where that is not the text.
     pub(crate) displayed: Option<String>,
     pub(crate) is_error: bool,
+    /// Whether it is the number zero, whatever it is written as.
+    pub(crate) is_zero: bool,
 }
 
 impl From<String> for CellValue {
@@ -54,7 +56,16 @@ impl CellValue {
             displayed: format.displayed(value, &text),
             text,
             is_error: false,
+            is_zero: value == 0.0,
         }
+    }
+
+    /// The same in a sheet set to show no zeros, where the cell of one looks empty.
+    pub(crate) fn without_zero(mut self) -> Self {
+        if self.is_zero {
+            self.displayed = Some(String::new());
+        }
+        self
     }
 }
 

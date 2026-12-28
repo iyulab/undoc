@@ -29,6 +29,8 @@ pub(crate) struct Unshown {
     pub filtered: Vec<(u32, u32)>,
     /// Hidden columns, first and last, 1-based.
     pub columns: Vec<(u32, u32)>,
+    /// Whether the cells that hold a zero are shown empty. The reader marks them.
+    pub zeros: bool,
 }
 
 /// What a sheet position is with respect to the merged ranges.

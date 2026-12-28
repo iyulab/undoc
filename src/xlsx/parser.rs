@@ -33,6 +33,8 @@ struct SheetInfo {
 struct BuildSheetCellContext<'a> {
     hyperlink_map: &'a HashMap<String, String>,
     is_header: bool,
+    /// Whether the sheet shows no zeros.
+    hides_zeros: bool,
 }
 
 /// Parser for XLSX (Excel) workbooks.
@@ -350,6 +352,7 @@ impl XlsxParser {
         let mut buf = Vec::new();
         // The views other users keep of the sheet have filters of their own, not in force here.
         let mut in_custom_views = false;
+        let mut seen_view = false;
         // The rows of the filter being read, and whether it is inside a column's criteria.
         let mut filter: Option<(u32, u32)> = None;
         let mut in_filter_column = false;
@@ -375,6 +378,14 @@ impl XlsxParser {
                             }
                         }
                         "customSheetViews" => in_custom_views = opens,
+                        // §18.3.1.87: the view of the first window, where there are several.
+                        "sheetView" if !seen_view => {
+                            seen_view = true;
+                            unshown.zeros = e.attributes().flatten().any(|a| {
+                                a.key.as_ref() == "showZeros"
+                                    && matches!(a.value.as_ref(), "0" | "false")
+                            });
+                        }
                         "autoFilter" if !in_custom_views => {
                             filter = ref_range(e).map(|r| (r.top + 1, r.bottom));
                         }
@@ -482,6 +493,7 @@ impl XlsxParser {
                 Some(((row, col), text.clone()))
             })
             .collect();
+        let hides_zeros = unshown.zeros;
         let mut sheet = SheetTableBuilder::new(merges, comments, unshown);
         let mut reader = crate::decode::reader_for(xml);
         // IMPORTANT: Don't trim text - preserve whitespace from xml:space="preserve" elements
@@ -571,6 +583,7 @@ impl XlsxParser {
                                 BuildSheetCellContext {
                                     hyperlink_map,
                                     is_header: sheet.in_first_row(),
+                                    hides_zeros,
                                 },
                             )?;
                             Self::attach_rich_value_image(
@@ -622,6 +635,7 @@ impl XlsxParser {
                             BuildSheetCellContext {
                                 hyperlink_map,
                                 is_header: sheet.in_first_row(),
+                                hides_zeros,
                             },
                         )?;
                         Self::attach_rich_value_image(
@@ -697,6 +711,11 @@ impl XlsxParser {
     ) -> Result<Cell> {
         let value =
             self.resolve_cell_value(current_cell_value, current_cell_type, current_cell_style)?;
+        let value = if context.hides_zeros {
+            value.without_zero()
+        } else {
+            value
+        };
 
         let hyperlink_url = current_cell_ref
             .and_then(|r| context.hyperlink_map.get(r))
@@ -2416,6 +2435,29 @@ mod tests {
     fn row_states(table: &Table) -> Vec<(u32, RowVisibility)> {
         let rows = table.rows.iter();
         rows.map(|r| (r.sheet_row.unwrap(), r.visibility)).collect()
+    }
+
+    /// The view of another user, kept in the sheet, is not the one it opens in.
+    #[test]
+    fn a_zero_in_a_sheet_that_shows_none_is_marked_as_not_shown() {
+        let cells = r#"<sheetData><row r="1"><c r="A1"><v>0</v></c><c r="B1"><v>7</v></c></row></sheetData>"#;
+        for (view, shown) in [
+            (
+                r#"<sheetViews><sheetView showZeros="0" workbookViewId="0"/></sheetViews>"#,
+                Some(""),
+            ),
+            (
+                r#"<sheetViews><sheetView workbookViewId="0"/><sheetView showZeros="0" workbookViewId="1"/></sheetViews>"#,
+                None,
+            ),
+            ("", None),
+        ] {
+            let table = sheet_table(&format!("{view}{cells}"));
+            let cells = &table.rows[0].cells;
+            assert_eq!(cells[0].plain_text(), "0");
+            assert_eq!(cells[0].displayed.as_deref(), shown, "{view}");
+            assert_eq!(cells[1].displayed, None);
+        }
     }
 
     #[test]
