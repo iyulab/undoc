@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.39.0] - 2026-12-28
+
 ### Added
 
 - **What the output leaves out, in one list**: `Document::omissions()`, `undoc_omissions` in C, `omissions` in Python, `GetOmissions()` in C#
