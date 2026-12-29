@@ -39,6 +39,6 @@ pub use options::{
     TableFallback,
 };
 pub use style_mapping::StyleMapping;
-pub use text::to_text;
+pub use text::{render_section_to_text, to_text};
 #[cfg(feature = "refine")]
 pub use unparser_shared::refine::{refine, RefineOptions};

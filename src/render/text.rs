@@ -1,7 +1,7 @@
 //! Plain text renderer implementation.
 
 use crate::error::Result;
-use crate::model::{Block, Document, Paragraph, Table};
+use crate::model::{Block, Document, Paragraph, Section, Table};
 use unicode_width::UnicodeWidthStr;
 
 use super::options::RenderOptions;
@@ -18,82 +18,7 @@ pub fn to_text(doc: &Document, options: &RenderOptions) -> Result<String> {
             output.push_str("\n\n");
         }
 
-        // Add section name if present
-        if let Some(ref name) = section.name {
-            output.push_str(name);
-            output.push_str("\n\n");
-        }
-
-        // Render content blocks
-        for block in &section.content {
-            match block {
-                Block::Paragraph(para) => {
-                    let text = render_paragraph_text(para, options);
-                    if !text.is_empty() || options.include_empty_paragraphs {
-                        output.push_str(&text);
-                        output.push('\n');
-                        if options.paragraph_spacing {
-                            output.push('\n');
-                        }
-                    }
-                }
-                Block::Table(table) => {
-                    if let Some(caption) = table.caption_line() {
-                        output.push_str(&caption);
-                        output.push('\n');
-                    }
-                    output.push_str(&render_table_text(table, options));
-                    output.push_str("\n\n");
-                }
-                Block::PageBreak | Block::SectionBreak => {
-                    output.push_str("\n---\n\n");
-                }
-                Block::Note { comment, .. } if comment.is_some() && !options.include_comments => {}
-                Block::Note {
-                    label,
-                    content,
-                    comment,
-                } => {
-                    let text: Vec<String> = content
-                        .iter()
-                        .map(|p| render_paragraph_text(p, options))
-                        .collect();
-                    let lead = comment.as_ref().map(|c| c.lead()).unwrap_or_default();
-                    output.push_str(&format!("[^{label}]: {lead}{}\n", text.join("\n")));
-                    if options.paragraph_spacing {
-                        output.push('\n');
-                    }
-                }
-                Block::Image { alt_text, .. } => {
-                    if let Some(alt) = alt_text {
-                        output.push_str(&format!("[Image: {}]\n", alt));
-                    } else {
-                        output.push_str("[Image]\n");
-                    }
-                }
-            }
-        }
-
-        // Render notes if present (for PPTX)
-        if let Some(ref notes) = section.notes {
-            if !notes.is_empty() {
-                output.push_str("\nNotes:\n");
-                for note in notes {
-                    let text = render_paragraph_text(note, options);
-                    if !text.is_empty() {
-                        output.push_str(&text);
-                        output.push('\n');
-                    }
-                }
-            }
-        }
-        if !section.comments.is_empty() && options.include_comments {
-            output.push_str("\nComments:\n");
-            for comment in &section.comments {
-                output.push_str(&comment.line());
-                output.push('\n');
-            }
-        }
+        render_section(section, options, &mut output);
     }
 
     // Apply cleanup if configured
@@ -104,6 +29,103 @@ pub fn to_text(doc: &Document, options: &RenderOptions) -> Result<String> {
     };
 
     Ok(result)
+}
+
+/// Render a single [`Section`](crate::model::Section) as [`to_text`] does, for writing a document
+/// section by section: the texts of its sections one after another are its text, but for the empty
+/// lines at either end of it and for the cleanup, which reads the whole.
+///
+/// `follows` is whether another section was written before it. A hidden sheet or slide gives an
+/// empty string, unless `options.include_hidden` is set.
+pub fn render_section_to_text(section: &Section, follows: bool, options: &RenderOptions) -> String {
+    let section = section.as_rendered(options.include_hidden);
+    let mut output = String::new();
+    if section.visibility.is_visible() {
+        if follows && options.paragraph_spacing {
+            output.push_str("\n\n");
+        }
+        render_section(&section, options, &mut output);
+    }
+    output
+}
+
+fn render_section(section: &Section, options: &RenderOptions, output: &mut String) {
+    // Add section name if present
+    if let Some(ref name) = section.name {
+        output.push_str(name);
+        output.push_str("\n\n");
+    }
+
+    // Render content blocks
+    for block in &section.content {
+        match block {
+            Block::Paragraph(para) => {
+                let text = render_paragraph_text(para, options);
+                if !text.is_empty() || options.include_empty_paragraphs {
+                    output.push_str(&text);
+                    output.push('\n');
+                    if options.paragraph_spacing {
+                        output.push('\n');
+                    }
+                }
+            }
+            Block::Table(table) => {
+                if let Some(caption) = table.caption_line() {
+                    output.push_str(&caption);
+                    output.push('\n');
+                }
+                output.push_str(&render_table_text(table, options));
+                output.push_str("\n\n");
+            }
+            Block::PageBreak | Block::SectionBreak => {
+                output.push_str("\n---\n\n");
+            }
+            Block::Note { comment, .. } if comment.is_some() && !options.include_comments => {}
+            Block::Note {
+                label,
+                content,
+                comment,
+            } => {
+                let text: Vec<String> = content
+                    .iter()
+                    .map(|p| render_paragraph_text(p, options))
+                    .collect();
+                let lead = comment.as_ref().map(|c| c.lead()).unwrap_or_default();
+                output.push_str(&format!("[^{label}]: {lead}{}\n", text.join("\n")));
+                if options.paragraph_spacing {
+                    output.push('\n');
+                }
+            }
+            Block::Image { alt_text, .. } => {
+                if let Some(alt) = alt_text {
+                    output.push_str(&format!("[Image: {}]\n", alt));
+                } else {
+                    output.push_str("[Image]\n");
+                }
+            }
+        }
+    }
+
+    // Render notes if present (for PPTX)
+    if let Some(ref notes) = section.notes {
+        if !notes.is_empty() {
+            output.push_str("\nNotes:\n");
+            for note in notes {
+                let text = render_paragraph_text(note, options);
+                if !text.is_empty() {
+                    output.push_str(&text);
+                    output.push('\n');
+                }
+            }
+        }
+    }
+    if !section.comments.is_empty() && options.include_comments {
+        output.push_str("\nComments:\n");
+        for comment in &section.comments {
+            output.push_str(&comment.line());
+            output.push('\n');
+        }
+    }
 }
 
 /// Render a paragraph to plain text.

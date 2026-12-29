@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `render::render_section_to_text()`: one section of the plain text, for a program that writes a workbook or a presentation
+  section by section, as `render_section_to_string()` is for Markdown.
+
+### Fixed
+
+- **`--no-comments` leaves the comments out of the text the commands write**, for `.xlsx` and `.pptx`. They stayed in
+  `extract.txt`. Thanks to [@maximillions-dev](https://github.com/iyulab/undoc/pull/19).
+- **The commands write the plain text the library gives**, for `.xlsx` and `.pptx`: with the names of the sheets, a table's row on
+  one line, and the notes of a slide. They wrote each cell on a line of its own.
+
 ## [0.39.0] - 2026-12-28
 
 ### Added

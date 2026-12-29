@@ -15,8 +15,8 @@ use std::path::{Path, PathBuf};
 use undoc::detect::FormatType;
 use undoc::model::{Document, HiddenContent, Section};
 use undoc::render::{
-    clean_text, refine, render_section_to_string, to_json, to_markdown, to_text, JsonFormat,
-    RenderOptions,
+    clean_text, refine, render_section_to_string, render_section_to_text, to_json, to_markdown,
+    to_text, JsonFormat, RenderOptions,
 };
 
 /// Output formats supported by the convert command.
@@ -148,6 +148,9 @@ pub struct StreamingWriter {
     section_index: usize,
     /// Whether a section has been written, rather than left out as hidden.
     any_shown: bool,
+    /// Whether the plain text has begun, and the empty lines it has gone on with since.
+    any_text: bool,
+    empty_lines: String,
     hidden: HiddenContent,
 }
 
@@ -201,6 +204,8 @@ impl StreamingWriter {
             word_count: 0,
             section_index: 0,
             any_shown: false,
+            any_text: false,
+            empty_lines: String::new(),
             hidden: HiddenContent::default(),
         })
     }
@@ -250,34 +255,22 @@ impl StreamingWriter {
 
         // Plain text
         if let Some(ref mut txt) = self.txt {
-            for block in &section.content {
-                use undoc::model::Block;
-                match block {
-                    Block::Paragraph(p) => {
-                        let line = p.plain_text();
-                        if !line.is_empty() {
-                            writeln!(txt, "{}", line)?;
-                        }
-                    }
-                    Block::Table(t) => {
-                        if let Some(caption) = t.caption_line() {
-                            writeln!(txt, "{caption}")?;
-                        }
-                        for row in &t.rows {
-                            for cell in &row.cells {
-                                let text = if self.render_opts.include_comments {
-                                    cell.text_with_comment()
-                                } else {
-                                    cell.plain_text()
-                                };
-                                if !text.is_empty() {
-                                    writeln!(txt, "{}", text)?;
-                                }
-                            }
-                        }
-                    }
-                    _ => {}
-                }
+            let rendered = render_section_to_text(section, follows, &self.render_opts);
+            // The text has no empty lines at its ends, and only the next section tells whether
+            // this one's are.
+            let mut text = rendered.as_str();
+            if !self.any_text {
+                text = text.trim_start_matches('\n');
+            }
+            let inked = text.trim_end_matches('\n');
+            if !inked.is_empty() {
+                txt.write_all(self.empty_lines.as_bytes())?;
+                txt.write_all(inked.as_bytes())?;
+                self.empty_lines.clear();
+                self.any_text = true;
+            }
+            if self.any_text {
+                self.empty_lines.push_str(&text[inked.len()..]);
             }
         }
 

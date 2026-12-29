@@ -166,3 +166,32 @@ fn convert_respects_no_comments_in_text_output() {
         }
     }
 }
+
+/// The commands write a workbook sheet by sheet; what comes out is the text the library gives.
+#[test]
+fn convert_writes_the_text_of_the_library() {
+    let dir = tempfile::tempdir().unwrap();
+    let book = workbook(dir.path());
+    let doc = undoc::parse_file(&book).unwrap();
+    for (hidden, comments) in [(false, true), (true, true), (true, false)] {
+        let out = dir.path().join(format!("{hidden}-{comments}"));
+        let mut args = vec![
+            "convert",
+            book.to_str().unwrap(),
+            "--formats",
+            "txt",
+            "-o",
+            out.to_str().unwrap(),
+        ];
+        args.extend(hidden.then_some("--include-hidden"));
+        args.extend((!comments).then_some("--no-comments"));
+        undoc(&args);
+        let options = undoc::render::RenderOptions::default()
+            .with_include_hidden(hidden)
+            .with_include_comments(comments);
+        assert_eq!(
+            std::fs::read_to_string(out.join("extract.txt")).unwrap(),
+            undoc::render::to_text(&doc, &options).unwrap()
+        );
+    }
+}
