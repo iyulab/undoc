@@ -265,7 +265,11 @@ impl StreamingWriter {
                         }
                         for row in &t.rows {
                             for cell in &row.cells {
-                                let text = cell.text_with_comment();
+                                let text = if self.render_opts.include_comments {
+                                    cell.text_with_comment()
+                                } else {
+                                    cell.plain_text()
+                                };
                                 if !text.is_empty() {
                                     writeln!(txt, "{}", text)?;
                                 }
