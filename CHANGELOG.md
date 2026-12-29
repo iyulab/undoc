@@ -22,6 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that is no number is an error, as one out of range is.
 - **A date shown as its weekday is a date**: the formats `aaa` and `aaaa`, which Korean, Japanese and Chinese Excel write, gave
   `46385` for `2026-12-29`.
+- **What stands beside a fraction, a script or a function in an equation is no part of it.** `x²y` was written `x^2y`, which
+  reads as x to the power 2y; it is `x^2 y`.
 
 ## [0.39.0] - 2026-12-28
 

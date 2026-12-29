@@ -9,9 +9,63 @@ use quick_xml::events::BytesStart;
 #[derive(Default)]
 struct Frame {
     name: String,
+    joins: Joins,
     children: Vec<(String, String)>,
     text: String,
     chars: Vec<(String, String)>,
+}
+
+/// How the text of an element meets the text beside it.
+///
+/// An operand is every letter and digit in a row (UTN 28, 2.1), so where a structure ends in one,
+/// or begins with one that would take in what stands before it, a letter or digit beside it has
+/// to be kept off by a space: `1/2 x` is not `1/2x`.
+#[derive(Clone, Copy, Default)]
+struct Joins {
+    start: Start,
+    /// Whether it ends in an operand of its own.
+    ends_in_operand: bool,
+}
+
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Start {
+    /// Plain characters, which go on from those before them.
+    #[default]
+    Plain,
+    /// The base of a script: one character, so that a letter before it is no part of it, but a
+    /// number is read whole.
+    Base,
+    /// An operand, or a script with its base after it.
+    Operand,
+}
+
+impl Joins {
+    /// How the structure `name` meets what is beside it; `None` for what only holds others.
+    fn of(name: &str) -> Option<Self> {
+        let start = match name {
+            "m:f" | "m:sPre" | "m:func" | "m:limLow" | "m:limUpp" => Start::Operand,
+            "m:sSup" | "m:sSub" | "m:sSubSup" => Start::Base,
+            "m:rad" | "m:nary" | "m:d" | "m:acc" | "m:bar" | "m:m" | "m:eqArr" => Start::Plain,
+            _ => return None,
+        };
+        Some(Self {
+            start,
+            ends_in_operand: true,
+        })
+    }
+
+    /// Whether a space has to stand between `before`, which this ends, and `after`.
+    fn needs_space(self, before: &str, next: Joins, after: &str) -> bool {
+        let (Some(last), Some(first)) = (before.chars().next_back(), after.chars().next()) else {
+            return false;
+        };
+        let script = next.start == Start::Operand && matches!(first, '_' | '^');
+        last.is_alphanumeric()
+            && (first.is_alphanumeric() || script)
+            && (self.ends_in_operand
+                || next.start == Start::Operand
+                || (next.start == Start::Base && last.is_numeric() && first.is_numeric()))
+    }
 }
 
 /// Reads one `m:oMath` element, fed the events of the document it stands in.
@@ -75,8 +129,18 @@ impl MathReader {
         self.in_text = false;
         let frame = self.stack.pop()?;
         let text = linear(&frame);
+        let joins = Joins::of(&frame.name).unwrap_or(frame.joins);
         match self.stack.last_mut() {
             Some(parent) => {
+                if parent.joins.needs_space(&parent.text, joins, &text) {
+                    parent.text.push(' ');
+                }
+                if !text.is_empty() {
+                    if parent.text.is_empty() {
+                        parent.joins.start = joins.start;
+                    }
+                    parent.joins.ends_in_operand = joins.ends_in_operand;
+                }
                 parent.text.push_str(&text);
                 parent.children.push((frame.name, text));
                 None
@@ -264,6 +328,59 @@ mod tests {
                 ),
                 "■(a&b@c&d)",
             ),
+        ] {
+            assert_eq!(read(&format!("<m:oMath>{xml}</m:oMath>")), shown);
+        }
+    }
+
+    #[test]
+    fn what_stands_beside_a_structure_is_no_part_of_it() {
+        let half = format!(
+            "<m:f><m:num>{}</m:num><m:den>{}</m:den></m:f>",
+            r("1"),
+            r("2")
+        );
+        let sup = |base: &str| {
+            format!(
+                "<m:sSup><m:e>{}</m:e><m:sup>{}</m:sup></m:sSup>",
+                r(base),
+                r("2")
+            )
+        };
+        let sub = format!(
+            "<m:sSub><m:e>{}</m:e><m:sub>{}</m:sub></m:sSub>",
+            r("x"),
+            r("i")
+        );
+        let pre = format!(
+            "<m:sPre><m:sub>{}</m:sub><m:sup>{}</m:sup><m:e>{}</m:e></m:sPre>",
+            r("2"),
+            r("4"),
+            r("H")
+        );
+        for (xml, shown) in [
+            (format!("{half}{}", r("x")), "1/2 x"),
+            (format!("{half}{}", sup("x")), "1/2 x^2"),
+            (format!("{}{half}", r("x")), "x 1/2"),
+            (format!("{half}{half}"), "1/2 1/2"),
+            (format!("{sub}{}", r("2")), "x_i 2"),
+            (format!("{}{pre}", r("a")), "a _2^4 H"),
+            // A group or a box is no structure of its own.
+            (
+                format!("<m:box><m:e>{half}</m:e></m:box>{}", r("x")),
+                "1/2 x",
+            ),
+            (
+                format!("{}<m:box><m:e>{half}</m:e></m:box>", r("x")),
+                "x 1/2",
+            ),
+            // What ends the operand by itself needs no space.
+            (format!("{half}{}", r("+x")), "1/2+x"),
+            (format!("{half}{}", r(" x")), "1/2 x"),
+            (format!("{}{}", r("E=m"), sup("c")), "E=mc^2"),
+            (format!("{}{}", r("2"), sup("x")), "2x^2"),
+            (format!("{}{}", r("2"), sup("10")), "2 10^2"),
+            (format!("{}{}", r("2"), r("x")), "2x"),
         ] {
             assert_eq!(read(&format!("<m:oMath>{xml}</m:oMath>")), shown);
         }
