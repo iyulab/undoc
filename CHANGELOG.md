@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.40.0] - 2026-12-30
+
 ### Added
 
 - `render::render_section_to_text()`: one section of the plain text, for a program that writes a workbook or a presentation
