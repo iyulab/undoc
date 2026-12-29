@@ -18,6 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `extract.txt`. Thanks to [@maximillions-dev](https://github.com/iyulab/undoc/pull/19).
 - **The commands write the plain text the library gives**, for `.xlsx` and `.pptx`: with the names of the sheets, a table's row on
   one line, and the notes of a slide. They wrote each cell on a line of its own.
+- **A cell whose number has white space round it is read**, `<v>0 </v>`. A text cell came out as its index and not its text. An index
+  that is no number is an error, as one out of range is.
 
 ## [0.39.0] - 2026-12-28
 

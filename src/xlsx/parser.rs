@@ -749,20 +749,22 @@ impl XlsxParser {
         let format = style_index
             .map(|i| self.styles.number_format(i))
             .unwrap_or(NumberFormat::general());
+        // White space round a number is no part of it (XML Schema collapses it); round a text it is.
+        let value = match cell_type {
+            Some("str" | "inlineStr") => value,
+            _ => value.trim(),
+        };
         let text = match cell_type {
-            Some("s") => {
-                // Shared string index
-                if let Ok(idx) = value.parse::<usize>() {
-                    self.shared_strings
-                        .get(idx)
-                        .map(str::to_string)
-                        .ok_or_else(|| {
-                            Error::InvalidData(format!("shared string index out of range: {idx}"))
-                        })
-                } else {
-                    Ok(value.to_string())
-                }
-            }
+            // A cell with a format and no value.
+            Some("s") if value.is_empty() => Ok(String::new()),
+            Some("s") => value
+                .parse::<usize>()
+                .ok()
+                .and_then(|idx| self.shared_strings.get(idx))
+                .map(str::to_string)
+                .ok_or_else(|| {
+                    Error::InvalidData(format!("shared string index out of range: {value}"))
+                }),
             Some("b") => {
                 let shown = if value == "1" { "TRUE" } else { "FALSE" };
                 return Ok(shown.to_string().into());
@@ -3164,6 +3166,78 @@ mod tests {
         match err {
             Error::InvalidData(message) => {
                 assert!(message.contains("shared string index out of range: 3"))
+            }
+            other => panic!("expected invalid shared string error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn white_space_round_a_number_is_no_part_of_it() {
+        let data = create_minimal_xlsx_with_parts(
+            Some(
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+</Relationships>"#,
+            ),
+            None,
+            Some(
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <si><t>Only entry</t></si>
+</sst>"#,
+            ),
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <sheetData>
+    <row r="1">
+      <c r="A1" t="s"><v>0 </v></c><c r="B1"><v> 2.5
+</v></c><c r="C1" t="b"><v>1 </v></c><c r="D1" t="s"/><c r="E1" t="str"><v> a </v></c>
+    </row>
+  </sheetData>
+</worksheet>"#,
+        );
+        let doc = XlsxParser::from_bytes(data).unwrap().parse().unwrap();
+        let crate::model::Block::Table(table) = &doc.sections[0].content[0] else {
+            panic!("a table");
+        };
+        let texts: Vec<String> = table.rows[0].cells.iter().map(|c| c.plain_text()).collect();
+        assert_eq!(texts, ["Only entry", "2.5", "TRUE", "", " a "]);
+    }
+
+    #[test]
+    fn a_shared_string_that_has_no_number_is_an_error() {
+        let data = create_minimal_xlsx_with_parts(
+            Some(
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+</Relationships>"#,
+            ),
+            None,
+            Some(
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <si><t>Only entry</t></si>
+</sst>"#,
+            ),
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <sheetData>
+    <row r="1">
+      <c r="A1" t="s"><v>x</v></c>
+    </row>
+  </sheetData>
+</worksheet>"#,
+        );
+        let mut parser = XlsxParser::from_bytes(data).unwrap();
+        let err = parser
+            .parse()
+            .expect_err("out-of-range shared string index should fail");
+
+        match err {
+            Error::InvalidData(message) => {
+                assert!(message.contains("shared string index out of range: x"))
             }
             other => panic!("expected invalid shared string error, got {other:?}"),
         }
