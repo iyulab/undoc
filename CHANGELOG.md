@@ -20,6 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   one line, and the notes of a slide. They wrote each cell on a line of its own.
 - **A cell whose number has white space round it is read**, `<v>0 </v>`. A text cell came out as its index and not its text. An index
   that is no number is an error, as one out of range is.
+- **A date shown as its weekday is a date**: the formats `aaa` and `aaaa`, which Korean, Japanese and Chinese Excel write, gave
+  `46385` for `2026-12-29`.
 
 ## [0.39.0] - 2026-12-28
 
