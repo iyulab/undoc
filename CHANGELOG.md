@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.40.1] - 2027-01-02
+
 ### Fixed
 
 - **The title of a slide comes before the rest of it**, in PPTX and PPT. A slide whose title was added last, or brought to the front,
