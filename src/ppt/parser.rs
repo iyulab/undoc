@@ -133,6 +133,12 @@ struct Text {
     links: Vec<(u32, u32, u32)>,
 }
 
+impl Text {
+    fn is_title(&self) -> bool {
+        matches!(self.kind, TEXT_TITLE | TEXT_CENTER_TITLE)
+    }
+}
+
 /// Text atoms in order: each `TextHeaderAtom` names the kind of the characters after it, and
 /// an `InteractiveInfoAtom` / `TxInteractiveInfoAtom` pair after them links a range of them.
 /// Containers among `records` are looked into.
@@ -308,7 +314,10 @@ impl PptParser {
             if is_hidden(&stream, slide) {
                 section.visibility = Visibility::Hidden;
             }
-            for item in slide_items(&stream, slide, outline, &urls) {
+            let mut items = slide_items(&stream, slide, outline, &urls);
+            // The title is read first wherever it is drawn, as in the .pptx reader.
+            items.sort_by_key(|item| !matches!(item, Item::Text(text) if text.is_title()));
+            for item in items {
                 match item {
                     Item::Text(text) => add_text(&mut section, &text, &urls),
                     Item::Table(table) => section.add_table(table),
@@ -908,7 +917,7 @@ fn paragraphs_of(text: &Text, urls: &HashMap<u32, String>) -> Vec<Paragraph> {
 /// Add a slide text's paragraphs; a title is a heading, as in the .pptx reader.
 fn add_text(section: &mut Section, text: &Text, urls: &HashMap<u32, String>) {
     let heading = match text.kind {
-        TEXT_TITLE | TEXT_CENTER_TITLE => HeadingLevel::H1,
+        _ if text.is_title() => HeadingLevel::H1,
         TEXT_CENTER_BODY => HeadingLevel::H2,
         _ => HeadingLevel::None,
     };

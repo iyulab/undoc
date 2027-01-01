@@ -348,7 +348,8 @@ impl PptxParser {
         // Each kind of content is read on its own, with the position in the slide's XML where
         // it is drawn; the blocks then follow the slide's own order -- the order its shapes are
         // listed in, the one Apache POI's slide shows give. A caption comes before or after
-        // its picture, a chart after the text that introduces it, as on the slide.
+        // its picture, a chart after the text that introduces it, as on the slide. Only the title
+        // is read before the rest wherever it is listed: one added last is still the slide's name.
         let mut placed: Vec<(u64, Block)> = Vec::new();
 
         for (at, para) in
@@ -369,7 +370,9 @@ impl PptxParser {
         // Pictures (p:pic elements and picture-filled shapes).
         placed.extend(self.parse_images(xml, rels)?);
 
-        placed.sort_by_key(|(at, _)| *at);
+        let is_title =
+            |block: &Block| matches!(block, Block::Paragraph(p) if p.heading == HeadingLevel::H1);
+        placed.sort_by_key(|(at, block)| (!is_title(block), *at));
         let hidden = crate::drawing::hidden_objects(xml);
         Ok(placed
             .into_iter()
@@ -2790,6 +2793,7 @@ mod tests {
             })
             .collect();
         let want = [
+            ("A title", "none"),
             ("first", "0:-"),
             ("num a", "1:1."),
             ("num b", "1:2."),
@@ -2799,7 +2803,6 @@ mod tests {
             ("plain", "none"),
             // After a paragraph without a bullet at the level above, the numbers start over too.
             ("num d", "1:1."),
-            ("A title", "none"),
             ("no bullet", "none"),
             ("x", "0:4."),
             ("y", "0:5."),
@@ -2922,6 +2925,7 @@ mod tests {
         assert_eq!(
             got,
             [
+                ("A title".to_string(), None),
                 ("layout one".to_string(), some(0, "layout-bullet.png")),
                 // The layout's character replaces the master's picture: a plain bullet, with no
                 // picture to trace.
@@ -2929,7 +2933,6 @@ mod tests {
                 ("no bullet".to_string(), None),
                 ("master one".to_string(), some(0, "master-bullet.png")),
                 ("master two".to_string(), some(1, "master-bullet.png")),
-                ("A title".to_string(), None),
                 ("text box".to_string(), None),
             ]
         );
@@ -3623,6 +3626,23 @@ mod tests {
                 "image:b.png"
             ]
         );
+    }
+
+    #[test]
+    fn a_title_listed_after_the_text_of_its_slide_is_read_first() {
+        let shapes = [
+            text_shape(r#"<p:ph idx="1"/>"#, "The body"),
+            text_shape("", "A box"),
+            text_shape(r#"<p:ph type="title"/>"#, "The title"),
+        ]
+        .concat();
+        let data = deck(&[(&slide(&shapes), &rels_xml(&[]))], &[]);
+        let doc = PptxParser::from_bytes(data).unwrap().parse().unwrap();
+        let seen: Vec<String> = paragraphs(&doc.sections[0])
+            .iter()
+            .map(|p| p.plain_text())
+            .collect();
+        assert_eq!(seen, ["The title", "The body", "A box"]);
     }
 
     #[test]

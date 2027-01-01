@@ -379,6 +379,30 @@ fn slides_read_in_order_with_titles_as_headings_and_text_boxes_in_drawing_order(
 }
 
 #[test]
+fn a_title_drawn_after_the_text_of_its_slide_is_read_first() {
+    let doc = PptParser::from_bytes(build(
+        &[Slide {
+            outline: vec![(0, "Results"), (1, "Revenue grew")],
+            shapes: vec![
+                Shape::TextBox("Source: audit"),
+                Shape::Outline(1),
+                Shape::Outline(0),
+            ],
+            notes: None,
+            hidden: false,
+            comments: vec![],
+            links: vec![],
+        }],
+        false,
+    ))
+    .unwrap()
+    .parse()
+    .unwrap();
+    let seen: Vec<String> = texts(&doc.sections[0]).into_iter().map(|t| t.0).collect();
+    assert_eq!(seen, ["Results", "Source: audit", "Revenue grew"]);
+}
+
+#[test]
 fn outline_text_no_shape_references_is_still_read() {
     let doc = PptParser::from_bytes(build(
         &[Slide {

@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **The title of a slide comes before the rest of it**, in PPTX and PPT. A slide whose title was added last, or brought to the front,
+  had it after its text.
+- **An empty line in a cell no longer cuts an HTML table short.** In Markdown a blank line ends a block of HTML, so the rest of the
+  table was read as text.
+
 ## [0.40.0] - 2026-12-30
 
 ### Added
