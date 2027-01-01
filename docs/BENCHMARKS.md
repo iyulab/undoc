@@ -2,7 +2,7 @@
 
 # Benchmarks
 
-Measured on **undoc 0.33.0** (the published package) on 2026-12-24. opendataloader-bench is scored by its own evaluator, the second test by a script in this repository.
+Measured on **undoc 0.40.1** (the published package) on 2027-01-02. opendataloader-bench is scored by its own evaluator, the other tests by a script in this repository.
 
 The benchmarks on this page are also run during development, as regression checks, and no held-out set exists: read the scores as results on public test sets the library has been developed against.
 
@@ -25,18 +25,18 @@ Converted here from the same files and scored with the same evaluator (markitdow
 
 | Tool | Version | Overall | NID | TEDS | MHS | Difference |
 |---|---|---|---|---|---|---|
-| **undoc** | 0.33.0 | 0.992 | 0.991 | 0.970 | 0.996 | -- |
+| **undoc** | 0.40.1 | 0.992 | 0.991 | 0.970 | 0.996 | -- |
 | markitdown | 0.1.10 | 0.993 | 0.991 | 0.968 | 0.996 | -0.0002 (-0.0006 to +0.0004) |
 | pandoc | 3.9 | 0.992 | 0.990 | 0.975 | 0.996 | -0.0001 (-0.0010 to +0.0007) |
 
-Nested tables, tracked changes, and documents people wrote in Word are not in this corpus. XLSX and PPTX output is not benchmarked.
+Nested tables, tracked changes, and documents people wrote in Word are not in this corpus.
 
 Reproduce (the corpus builder is [`benchmarks/build_odl_docx.py`](https://github.com/iyulab/undoc/blob/main/benchmarks/build_odl_docx.py)):
 
 ```bash
 # From a clone of this repository, with Python 3.13 or newer (what the evaluator declares)
 git clone https://github.com/opendataloader-project/opendataloader-bench && git -C opendataloader-bench checkout 7af1d8f4d0c09f51ea1a5c6ba5f66e993286d109
-pip install undoc==0.33.0 python-docx apted rapidfuzz beautifulsoup4 lxml
+pip install undoc==0.40.1 python-docx apted rapidfuzz beautifulsoup4 lxml
 python benchmarks/build_odl_docx.py opendataloader-bench odl-docx
 python benchmarks/build_odl_docx.py --convert odl-docx
 # the evaluator resolves relative directories against its own checkout, so pass absolute ones
@@ -52,7 +52,7 @@ Read these with care. The files were collected because each is unusual in some w
 
 | Tool | Version | Text (92 documents) | Tables (20 documents) | Headings (22 documents) |
 |---|---|---|---|---|
-| **undoc** | 0.33.0 | 0.989 | 1.000 | 0.978 |
+| **undoc** | 0.40.1 | 0.989 | 1.000 | 0.978 |
 | markitdown | 0.1.10 | 0.982; +0.007 (-0.024 to +0.040) | 0.903; +0.097 (+0.011 to +0.217) | 0.766; +0.212 (+0.045 to +0.409) |
 | pandoc | 3.9 | 0.964; +0.025 (-0.014 to +0.070) | 1.000; +0.000 (+0.000 to +0.000) | 0.757; +0.221 (+0.080 to +0.402) |
 
@@ -65,11 +65,51 @@ Reproduce (the scorer is [`benchmarks/score_docx_structure.py`](https://github.c
 ```bash
 # From a clone of this repository
 git clone https://github.com/apache/poi && git -C poi checkout 31f805b7502e1a68e91f151622f063ff6dbcd457
-pip install undoc==0.33.0 markitdown[docx]==0.1.10 pypandoc_binary==1.17
+pip install undoc==0.40.1 markitdown[docx]==0.1.10 pypandoc_binary==1.17
 python benchmarks/score_docx_structure.py convert poi/test-data/document docx-structure undoc
 python benchmarks/score_docx_structure.py convert poi/test-data/document docx-structure markitdown
 python benchmarks/score_docx_structure.py convert poi/test-data/document docx-structure pandoc
 python benchmarks/score_docx_structure.py score poi/test-data/document docx-structure undoc markitdown pandoc
 ```
 
-<!-- benchmark-data {"benchmarks": ["odl", "docx-structure"], "compared": [["markitdown", "0.1.10"], ["pandoc", "3.9"]], "odl": {"mhs": 0.996, "nid": 0.991, "overall": 0.992, "teds": 0.97}, "structure": {"headings": 0.978, "tables": 1.0, "text": 0.989}, "version": "0.33.0"} -->
+## Workbooks and decks people made
+
+The 296 Excel workbooks (`.xlsx`, `.xlsm`) and 66 PowerPoint decks (`.pptx`, `.pptm`, `.ppsx`) of [Apache POI's test data](https://github.com/apache/poi) (Apache-2.0) that can be read and hold something to score, fuzzer files and attacks left out. The reference is read from each file's own XML by a script that shares no code with any tool. For workbooks it is the share of the cells on visible sheets that stand in their row and column: cells of text, cells of numbers, and numbers a format shows as a whole date, which have to come out as that date. For decks it is the share of the words on a slide, the share of table cells in their row and column, and the share of slide titles that are headings before the other text of their slide.
+
+Read these with care too: the files are bug reports more than average documents, few of them hold dates or tables, and the scorer is ours. undoc is developed against these files: 0.40.0 scored 0.923 on titles here, and the defect behind that, a title stored after the text of its slide, was found with this test and fixed in 0.40.1. A file a tool fails on, or takes more than a minute for, scores zero.
+
+### Workbooks
+
+| Tool | Version | Text cells (239 documents) | Number cells (192 documents) | Date cells (34 documents) |
+|---|---|---|---|---|
+| **undoc** | 0.40.1 | 0.999 | 0.998 | 0.971 |
+| markitdown | 0.1.10 | 0.945; +0.054 (+0.031 to +0.080) | 0.933; +0.065 (+0.035 to +0.099) | 0.912; +0.059 (+0.000 to +0.147) |
+| pandoc | 3.9 | 0.931; +0.068 (+0.039 to +0.100) | 0.951; +0.047 (+0.021 to +0.077) | 0.000; +0.971 (+0.912 to +1.000) |
+
+The interval leaves out zero for text cells against markitdown, text cells against pandoc, number cells against markitdown, number cells against pandoc, date cells against pandoc. Failed: markitdown on 7, pandoc on 10.
+
+### Decks
+
+| Tool | Version | Text (66 documents) | Tables (14 documents) | Titles (44 documents) |
+|---|---|---|---|---|
+| **undoc** | 0.40.1 | 1.000 | 1.000 | 1.000 |
+| markitdown | 0.1.10 | 0.985; +0.015 (-0.000 to +0.045) | 1.000; +0.000 (+0.000 to +0.000) | 0.925; +0.075 (+0.021 to +0.145) |
+| pandoc | 3.9 | 0.958; +0.042 (+0.011 to +0.084) | 1.000; +0.000 (+0.000 to +0.000) | 1.000; +0.000 (+0.000 to +0.000) |
+
+The interval leaves out zero for text against pandoc, titles against markitdown. Failed: markitdown on 1, pandoc on 1.
+
+Reproduce (the scorer is [`benchmarks/score_sheets_slides.py`](https://github.com/iyulab/undoc/blob/main/benchmarks/score_sheets_slides.py)):
+
+```bash
+# From a clone of this repository
+git clone https://github.com/apache/poi && git -C poi checkout 31f805b7502e1a68e91f151622f063ff6dbcd457
+pip install undoc==0.40.1 markitdown[xlsx,pptx]==0.1.10 pypandoc_binary==1.17
+for kind in spreadsheet slideshow; do
+  for tool in undoc markitdown pandoc; do
+    python benchmarks/score_sheets_slides.py convert poi/test-data/$kind sheets-slides/$kind $tool
+  done
+  python benchmarks/score_sheets_slides.py score poi/test-data/$kind sheets-slides/$kind undoc markitdown pandoc
+done
+```
+
+<!-- benchmark-data {"benchmarks": ["odl", "docx-structure", "sheets-slides"], "compared": [["markitdown", "0.1.10"], ["pandoc", "3.9"]], "odl": {"mhs": 0.996, "nid": 0.991, "overall": 0.992, "teds": 0.97}, "office": {"pptx": {"tables": 1.0, "text": 1.0, "titles": 1.0}, "xlsx": {"date cells": 0.971, "number cells": 0.998, "text cells": 0.999}}, "structure": {"headings": 0.978, "tables": 1.0, "text": 0.989}, "version": "0.40.1"} -->
