@@ -29,6 +29,8 @@ pub struct DocxParser {
     endnotes: HashMap<String, Paragraph>,
     /// Comment id → its text and who wrote it
     comments: HashMap<String, (Paragraph, Comment)>,
+    /// How many diagrams could not be read.
+    unread_diagrams: usize,
 }
 
 impl DocxParser {
@@ -101,6 +103,7 @@ impl DocxParser {
             footnotes,
             endnotes,
             comments,
+            unread_diagrams: 0,
         })
     }
 
@@ -111,6 +114,8 @@ impl DocxParser {
 
         // Parse metadata
         doc.metadata = self.parse_metadata()?;
+
+        self.unread_diagrams = 0;
 
         // Parse main document content
         let mut main_section = self.parse_document_xml()?;
@@ -172,10 +177,11 @@ impl DocxParser {
 
         // The page background picture (`w:background` with a VML fill) is drawn on every
         // page; it is referenced from the section, not placed in the text.
-        main_section.background_image = self
-            .container
-            .read_xml_optional("word/document.xml")?
-            .and_then(|xml| crate::drawing::background_picture(&xml))
+        let xml = self.container.read_xml_optional("word/document.xml")?;
+        let xml = xml.unwrap_or_default();
+        main_section.unread_objects =
+            crate::drawing::unread_objects(&xml, true) + self.unread_diagrams;
+        main_section.background_image = crate::drawing::background_picture(&xml)
             .filter(|id| self.relationships.by_id.contains_key(id));
 
         doc.add_section(main_section);
@@ -1227,6 +1233,9 @@ impl DocxParser {
     /// Text boxes in DOCX appear inside `w:drawing` or `mc:AlternateContent` elements.
     /// This method finds all `w:txbxContent` sections (skipping those inside `mc:Fallback`
     /// to avoid duplication) and parses the inner `<w:p>` elements as regular paragraphs.
+    ///
+    /// The text of a diagram comes the same way: neither is in the line of the paragraph it is
+    /// anchored in.
     fn extract_textbox_paragraphs(&mut self, xml: &str) -> Vec<Paragraph> {
         let mut paragraphs = Vec::new();
         let mut reader = crate::decode::reader_for(xml);
@@ -1259,6 +1268,7 @@ impl DocxParser {
                         _ if txbx_content_depth == 0 && mc_fallback_depth == 0 => {
                             run_hidden.start(name.as_ref());
                             run_hidden.property(&self.styles, e);
+                            paragraphs.extend(self.diagram_items(e, run_hidden.is_hidden()));
                         }
                         "w:p" if txbx_content_depth > 0 && !in_txbx_para => {
                             in_txbx_para = true;
@@ -1294,8 +1304,10 @@ impl DocxParser {
                     if txbx_content_depth == 0 && mc_fallback_depth == 0 =>
                 {
                     run_hidden.property(&self.styles, e);
+                    paragraphs.extend(self.diagram_items(e, run_hidden.is_hidden()));
                 }
                 Ok(quick_xml::events::Event::Empty(ref e)) if in_txbx_para => {
+                    paragraphs.extend(self.diagram_items(e, anchor_hidden));
                     let name = e.name();
                     txbx_para_xml.push('<');
                     txbx_para_xml.push_str(name.as_ref());
@@ -1360,6 +1372,28 @@ impl DocxParser {
         }
 
         paragraphs
+    }
+
+    /// The text of the diagram `e` names, when it is a `dgm:relIds`, as the items of a list.
+    fn diagram_items(&mut self, e: &quick_xml::events::BytesStart, hidden: bool) -> Vec<Paragraph> {
+        let Some(id) = crate::diagrams::data_relationship(e) else {
+            return Vec::new();
+        };
+        let part = self
+            .relationships
+            .get(&id)
+            .filter(|rel| !rel.external && rel.rel_type.ends_with("/diagramData"))
+            .map(|rel| OoxmlContainer::resolve_path("word/document.xml", &rel.target));
+        let Some(mut items) = crate::diagrams::read_diagram(&self.container, part.as_deref())
+        else {
+            self.unread_diagrams += usize::from(!hidden);
+            return Vec::new();
+        };
+        if hidden {
+            let runs = items.iter_mut().flat_map(|item| &mut item.runs);
+            runs.for_each(|run| run.style.hidden = true);
+        }
+        items
     }
 
     /// The list a paragraph is an item of, and its number there: by its own numbering
@@ -2493,6 +2527,7 @@ mod tests {
         // Create a minimal container just for testing paragraph parsing
         let container = empty_container();
         let mut parser = DocxParser {
+            unread_diagrams: 0,
             container,
             styles: StyleMap::default(),
             numbering: NumberingMap::default(),
@@ -2528,6 +2563,7 @@ mod tests {
 
         let container = empty_container();
         let mut parser = DocxParser {
+            unread_diagrams: 0,
             container,
             styles: StyleMap::default(),
             numbering: NumberingMap::default(),
@@ -2565,6 +2601,7 @@ mod tests {
 
         let container = empty_container();
         let mut parser = DocxParser {
+            unread_diagrams: 0,
             container,
             styles: StyleMap::default(),
             numbering: NumberingMap::default(),
@@ -2598,6 +2635,7 @@ mod tests {
 
         let container = empty_container();
         let mut parser = DocxParser {
+            unread_diagrams: 0,
             container,
             styles: StyleMap::default(),
             numbering: NumberingMap::default(),
@@ -2631,6 +2669,7 @@ mod tests {
 
         let container = empty_container();
         let mut parser = DocxParser {
+            unread_diagrams: 0,
             container,
             styles: StyleMap::default(),
             numbering: NumberingMap::default(),
@@ -2660,6 +2699,7 @@ mod tests {
 
         let container = empty_container();
         let mut parser = DocxParser {
+            unread_diagrams: 0,
             container,
             styles: StyleMap::default(),
             numbering: NumberingMap::default(),
@@ -2702,6 +2742,7 @@ mod tests {
 
         let container = empty_container();
         let mut parser = DocxParser {
+            unread_diagrams: 0,
             container,
             styles: StyleMap::default(),
             numbering: NumberingMap::default(),
@@ -2747,6 +2788,7 @@ mod tests {
 
         let container = empty_container();
         let mut parser = DocxParser {
+            unread_diagrams: 0,
             container,
             styles: StyleMap::default(),
             numbering: NumberingMap::default(),
@@ -2889,6 +2931,7 @@ mod tests {
         footnotes.insert("2".to_string(), Paragraph::with_text("Footnote content"));
 
         let mut parser = DocxParser {
+            unread_diagrams: 0,
             container,
             styles: StyleMap::default(),
             numbering: NumberingMap::default(),
@@ -2926,6 +2969,7 @@ mod tests {
         endnotes.insert("1".to_string(), Paragraph::with_text("Endnote content"));
 
         let mut parser = DocxParser {
+            unread_diagrams: 0,
             container,
             styles: StyleMap::default(),
             numbering: NumberingMap::default(),
@@ -2955,6 +2999,7 @@ mod tests {
 
         let container = empty_container();
         let mut parser = DocxParser {
+            unread_diagrams: 0,
             container,
             styles: StyleMap::default(),
             numbering: NumberingMap::default(),

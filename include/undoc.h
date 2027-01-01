@@ -252,7 +252,7 @@ char* undoc_hidden_content(const UndocDocument* doc);
 /**
  * What the output leaves out, as a JSON array of
  * {"reason","unit","count","lost","option"}: the hidden sheets, slides, text
- * and pictures. "lost" is true where the document shows it and it could not be
+ * and pictures, and the charts and other objects that were not read. "lost" is true where the document shows it and it could not be
  * read; "option" names the option that decides it, or is null. An array
  * without entries means that nothing is known to be missing. Treat a "reason"
  * or "unit" you do not know as a generic "left out".

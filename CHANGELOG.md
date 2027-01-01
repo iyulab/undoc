@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **The text of diagrams (SmartArt) is read**, in PPTX, DOCX and XLSX: as a list where the diagram stands, each item under the one
+  it belongs to, with the text on connecting lines between the items they join. It was left out, and nothing said so.
+- **`omissions()` counts the objects that are shown and not read** -- an object of another application without a picture of it, a
+  chart of a kind that is not read, any chart of a sheet, a damaged diagram -- as `unsupported` `objects`, with `lost` set.
+  `Section::unread_objects` has the count of each section, and the commands report it on standard error. For PPTX, DOCX and XLSX.
+
+### Changed
+
+- `Section` has a new field, `unread_objects`. Code that builds one field by field needs it, or `..Default::default()`.
+
 ## [0.40.1] - 2027-01-02
 
 ### Fixed

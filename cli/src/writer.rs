@@ -50,6 +50,8 @@ pub struct WriteSummary {
     pub section_count: usize,
     /// What the document has hidden, whether or not it was written.
     pub hidden: HiddenContent,
+    /// Objects that are shown and were not read.
+    pub unread: usize,
 }
 
 /// Fan-out writer that produces Markdown, text, and/or JSON for a document.
@@ -81,6 +83,7 @@ impl<'a> MultiFormatWriter<'a> {
         let mut summary = WriteSummary {
             section_count: doc.sections.len(),
             hidden: doc.hidden_content(),
+            unread: crate::unread_objects(doc),
             ..Default::default()
         };
 
@@ -152,6 +155,8 @@ pub struct StreamingWriter {
     any_text: bool,
     empty_lines: String,
     hidden: HiddenContent,
+    /// Objects that are shown and were not read.
+    unread: usize,
 }
 
 impl StreamingWriter {
@@ -207,6 +212,7 @@ impl StreamingWriter {
             any_text: false,
             empty_lines: String::new(),
             hidden: HiddenContent::default(),
+            unread: 0,
         })
     }
 
@@ -215,6 +221,9 @@ impl StreamingWriter {
         let idx = self.section_index;
         self.section_index += 1;
         self.hidden += section.hidden_content();
+        if section.visibility.is_visible() {
+            self.unread += section.unread_objects;
+        }
         let rendered = section.as_rendered(self.render_opts.include_hidden);
         if rendered.visibility.is_visible() {
             self.write_shown(&rendered, idx)?;
@@ -327,6 +336,7 @@ impl StreamingWriter {
         summary.word_count = self.word_count;
         summary.section_count = self.section_index;
         summary.hidden = self.hidden;
+        summary.unread = self.unread;
         Ok(summary)
     }
 }

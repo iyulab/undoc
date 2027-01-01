@@ -33,6 +33,8 @@ pub enum OmissionReason {
     Hidden,
     /// A tracked change deletes it, or moves it away.
     Deleted,
+    /// In a form this crate does not read.
+    Unsupported,
 }
 
 /// What an [`Omission`] counts. Serialized as a stable `snake_case` string.
@@ -46,6 +48,9 @@ pub enum OmissionUnit {
     Characters,
     /// Pictures.
     Images,
+    /// Charts, diagrams and objects of other applications:
+    /// [`Section::unread_objects`](super::Section::unread_objects).
+    Objects,
 }
 
 impl Document {
@@ -53,13 +58,17 @@ impl Document {
     /// of it, marked. Hidden rows and columns are written, so they are not in the list:
     /// [`Document::hidden_content`] counts them.
     pub fn omissions(&self) -> Vec<Omission> {
-        use OmissionReason::{Deleted, Hidden};
+        use OmissionReason::{Deleted, Hidden, Unsupported};
         let hidden = self.hidden_content();
+        // What a hidden slide holds is not counted again.
+        let shown = self.sections.iter().filter(|s| s.visibility.is_visible());
+        let unread = shown.map(|section| section.unread_objects).sum();
         [
             (Hidden, OmissionUnit::Sections, hidden.sections),
             (Hidden, OmissionUnit::Characters, hidden.characters),
             (Hidden, OmissionUnit::Images, hidden.images),
             (Deleted, OmissionUnit::Characters, self.deleted_characters()),
+            (Unsupported, OmissionUnit::Objects, unread),
         ]
         .into_iter()
         .filter(|&(_, _, count)| count > 0)
@@ -67,14 +76,12 @@ impl Document {
             reason,
             unit,
             count,
-            lost: false,
-            option: Some(
-                match reason {
-                    Hidden => "include_hidden",
-                    Deleted => "revision_handling",
-                }
-                .to_string(),
-            ),
+            lost: reason == Unsupported,
+            option: match reason {
+                Hidden => Some("include_hidden".to_string()),
+                Deleted => Some("revision_handling".to_string()),
+                Unsupported => None,
+            },
         })
         .collect()
     }
@@ -105,6 +112,8 @@ mod tests {
             changed.runs.push(run);
         }
         shown.content.push(Block::Paragraph(changed));
+        shown.unread_objects = 2;
+        hidden.unread_objects = 5;
 
         let mut doc = Document::new();
         assert_eq!(doc.omissions(), []);
@@ -115,6 +124,7 @@ mod tests {
                 {"reason": "hidden", "unit": "sections", "count": 1, "lost": false, "option": "include_hidden"},
                 {"reason": "hidden", "unit": "characters", "count": 6, "lost": false, "option": "include_hidden"},
                 {"reason": "deleted", "unit": "characters", "count": 3, "lost": false, "option": "revision_handling"},
+                {"reason": "unsupported", "unit": "objects", "count": 2, "lost": true, "option": null},
             ])
         );
     }

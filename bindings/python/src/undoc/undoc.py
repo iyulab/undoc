@@ -456,7 +456,8 @@ class Undoc:
         """What the output leaves out.
 
         One ``{"reason", "unit", "count", "lost", "option"}`` to each reason and
-        unit: the hidden sheets, slides, text and pictures. ``lost`` is ``True``
+        unit: the hidden sheets, slides, text and pictures, and the charts and
+        other objects that were not read. ``lost`` is ``True``
         where the document shows it and it could not be read, so that the output is
         incomplete; ``option`` names the option that decides it, or is ``None``. An
         empty list means that nothing is known to be missing. Treat a ``reason`` or

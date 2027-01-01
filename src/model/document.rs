@@ -175,6 +175,16 @@ pub struct Section {
     /// drawn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background_image: Option<String>,
+
+    /// How many objects are shown here whose content was not read: an object of another
+    /// application without a picture of it, a chart of a kind that is not read, a diagram whose
+    /// part is missing or damaged. Counted in [`Document::omissions`].
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub unread_objects: usize,
+}
+
+fn is_zero(count: &usize) -> bool {
+    *count == 0
 }
 
 impl Section {

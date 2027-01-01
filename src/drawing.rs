@@ -147,6 +147,78 @@ pub(crate) fn is_hidden(properties: &BytesStart<'_>) -> bool {
     attr(properties, "hidden").is_some_and(|v| matches!(v.trim(), "1" | "true" | "on"))
 }
 
+/// How many of the objects `xml` shows are of a kind that is not read: an object of another
+/// application without a picture of it, a chart of a kind added after ECMA-376, and, unless
+/// `reads_charts`, any chart. Diagrams are not among them: whether one is read depends on its
+/// part. Neither are hidden objects, which the document does not show.
+pub(crate) fn unread_objects(xml: &str, reads_charts: bool) -> usize {
+    let mut count = 0;
+    let mut reader = crate::decode::reader_for(xml);
+    let mut buf = Vec::new();
+    // A hidden object, and how deep the reader is in it.
+    let mut hidden_at: Option<usize> = None;
+    let mut depth = 0usize;
+    let mut fallback = 0usize;
+    // The graphic being read: whether it is unread unless it holds a picture.
+    let mut graphic: Option<bool> = None;
+    loop {
+        match reader.read_event_into(&mut buf) {
+            Ok(Event::Start(e)) => {
+                depth += 1;
+                match e.name().local_name().as_ref() {
+                    "Fallback" => fallback += 1,
+                    "graphicData" if graphic.is_none() && fallback == 0 && hidden_at.is_none() => {
+                        let uri = attr(&e, "uri").unwrap_or_default();
+                        let kind = uri.rsplit('/').next().unwrap_or_default();
+                        graphic = match kind {
+                            "table" | "picture" | "diagram" | "lockedCanvas" => None,
+                            "chart" if reads_charts => None,
+                            "chart" | "chartex" => {
+                                count += 1;
+                                None
+                            }
+                            // Shapes of a Word document, whose text is read.
+                            _ if kind.starts_with("wordprocessing") || uri.is_empty() => None,
+                            _ => Some(true),
+                        };
+                    }
+                    "blip" | "imagedata" => graphic = graphic.map(|_| false),
+                    // `cNvPr` is a child of a child of the object, `docPr` a child of it.
+                    "cNvPr" if hidden_at.is_none() && is_hidden(&e) => {
+                        hidden_at = Some(depth.saturating_sub(2));
+                    }
+                    "docPr" if hidden_at.is_none() && is_hidden(&e) => {
+                        hidden_at = Some(depth.saturating_sub(1));
+                    }
+                    _ => {}
+                }
+            }
+            Ok(Event::Empty(e)) => match e.name().local_name().as_ref() {
+                "blip" | "imagedata" => graphic = graphic.map(|_| false),
+                "docPr" if hidden_at.is_none() && is_hidden(&e) => hidden_at = Some(depth),
+                "cNvPr" if hidden_at.is_none() && is_hidden(&e) => {
+                    hidden_at = Some(depth.saturating_sub(1));
+                }
+                _ => {}
+            },
+            Ok(Event::End(e)) => {
+                match e.name().local_name().as_ref() {
+                    "Fallback" => fallback = fallback.saturating_sub(1),
+                    "graphicData" => count += usize::from(graphic.take() == Some(true)),
+                    _ => {}
+                }
+                if hidden_at == Some(depth) {
+                    hidden_at = None;
+                }
+                depth = depth.saturating_sub(1);
+            }
+            Ok(Event::Eof) | Err(_) => return count,
+            _ => {}
+        }
+        buf.clear();
+    }
+}
+
 /// The objects of a slide or a sheet's drawing that are not displayed, as the ranges of `xml`
 /// they stand in, start excluded and end included. What a hidden group holds is hidden with it.
 #[cfg(any(feature = "xlsx", feature = "pptx"))]

@@ -517,7 +517,8 @@ public class UndocDocument : IDisposable
     }
 
     /// <summary>
-    /// What the output leaves out: the hidden sheets, slides, text and pictures.
+    /// What the output leaves out: the hidden sheets, slides, text and pictures, and the charts and
+    /// other objects that were not read.
     /// </summary>
     /// <returns>
     /// One entry to each reason and unit; none when nothing is known to be missing. The output is

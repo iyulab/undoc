@@ -321,10 +321,11 @@ impl XlsxParser {
                         path.rsplit('/').next().unwrap_or(&path).to_string()
                     });
 
-                let images = self.parse_sheet_drawing_images(&sheet_path)?;
-                for image in images {
-                    section.add_block(image);
+                let (blocks, unread) = self.parse_sheet_drawings(&sheet_path)?;
+                for block in blocks {
+                    section.add_block(block);
                 }
+                section.unread_objects = unread;
             }
         }
 
@@ -990,19 +991,21 @@ impl XlsxParser {
         Ok(comments)
     }
 
-    /// Parse drawing images linked to a sheet.
+    /// Parse the pictures and the text of the diagrams of a sheet's drawings, and count the
+    /// objects in them that are not read.
     ///
     /// Follows the OOXML relationship chain:
     /// 1. sheet rels → find drawing relationship → drawing XML path
     /// 2. drawing rels → rId → media filename mapping
     /// 3. drawing XML → xdr:pic > xdr:blipFill > a:blip r:embed → rId
-    fn parse_sheet_drawing_images(&self, sheet_path: &str) -> Result<Vec<Block>> {
+    fn parse_sheet_drawings(&self, sheet_path: &str) -> Result<(Vec<Block>, usize)> {
         // Step 1: Parse sheet-level rels to find drawing target
         let sheet_rels = self.read_optional_relationships_for_part(sheet_path)?;
 
         // Find drawing relationships (Type contains "drawing")
         let sheet_dir = sheet_path.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
-        let mut all_images = Vec::new();
+        let mut blocks = Vec::new();
+        let mut unread = 0;
 
         for (rel_type, target) in sheet_rels.values() {
             if !rel_type.contains("drawing") {
@@ -1014,31 +1017,46 @@ impl XlsxParser {
 
             // Step 2: Parse drawing rels for rId → media filename mapping
             let drawing_dir = drawing_path.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
-            let drawing_rels = self
-                .read_optional_relationships_for_part(&drawing_path)?
-                .into_iter()
+            let drawing_rels = self.read_optional_relationships_for_part(&drawing_path)?;
+            let images = drawing_rels
+                .iter()
                 .filter(|(_, (t, _))| t.contains("image"))
                 .map(|(id, (_, tgt))| {
-                    let resolved = Self::resolve_relative_path(drawing_dir, &tgt);
+                    let resolved = Self::resolve_relative_path(drawing_dir, tgt);
                     let filename = resolved.rsplit('/').next().unwrap_or(&resolved).to_string();
-                    (id, filename)
+                    (id.clone(), filename)
                 })
                 .collect::<HashMap<String, String>>();
-
-            if drawing_rels.is_empty() {
-                continue;
-            }
 
             // Step 3: Parse drawing XML for pic elements with a:blip references.
             // Missing drawing XML is OK; malformed bytes must surface.
             if let Some(xml) = self.container.read_xml_optional(&drawing_path)? {
-                if let Ok(images) = Self::parse_drawing_images(&xml, &drawing_rels) {
-                    all_images.extend(images);
+                if let Ok(images) = Self::parse_drawing_images(&xml, &images) {
+                    blocks.extend(images);
+                }
+                unread += crate::drawing::unread_objects(&xml, false);
+                let hidden = crate::drawing::hidden_objects(&xml);
+                for (at, id) in crate::diagrams::diagram_refs(&xml) {
+                    let part = drawing_rels
+                        .get(&id)
+                        .filter(|(rel_type, _)| rel_type.ends_with("/diagramData"))
+                        .map(|(_, target)| Self::resolve_relative_path(drawing_dir, target));
+                    let items = crate::diagrams::read_diagram(&self.container, part.as_deref());
+                    let is_hidden = hidden.iter().any(|&(start, end)| start < at && at <= end);
+                    unread += usize::from(items.is_none() && !is_hidden);
+                    for item in items.unwrap_or_default() {
+                        let block = Block::Paragraph(item);
+                        blocks.push(if is_hidden {
+                            block.into_hidden()
+                        } else {
+                            block
+                        });
+                    }
                 }
             }
         }
 
-        Ok(all_images)
+        Ok((blocks, unread))
     }
 
     /// Build the _rels path for a given part path.

@@ -31,6 +31,7 @@ Background article: [Text out of PDF, office and HWP documents, with the structu
 - **PPTX table extraction**: Full table parsing from PowerPoint slides
 - **CJK text support**: Smart spacing for Korean, Chinese, Japanese content
 - **Asset extraction**: Images, charts, and embedded media with resolved paths (XLSX drawings included)
+- **Diagrams**: the text of SmartArt as a nested list, where the diagram stands (`.pptx`, `.docx`, `.xlsx`)
 - **Rich content**: Footnotes/endnotes, headers/footers, text boxes, cell comments, hyperlinks
 - **Section markers**: `<!-- slide N: Name -->` / `<!-- sheet N: Name -->` boundary markers for PPTX/XLSX
 - **What a document hides stays out, and is counted**: [hidden text, shapes, sheets and slides](#what-a-document-hides)
@@ -830,8 +831,13 @@ tables. Nothing is dropped unsaid: `Document::hidden_content()` counts it in eve
 shows it, and the commands report it on standard error. `RenderOptions::with_include_hidden(true)`, or
 `--include-hidden`, writes it like the rest. `Document::omissions()` (`undoc_omissions` in C, `omissions` in Python and
 JavaScript, `GetOmissions()` in .NET) says the same as a list of `{reason, unit, count, lost, option}`, the shape
-`unpdf` and `unhwp` report what they leave out in; here `reason` is `hidden`, or `deleted` for
-the text of tracked changes, and `lost` is `false`.
+`unpdf` and `unhwp` report what they leave out in. Here `reason` is `hidden`, or `deleted` for
+the text of tracked changes, with `lost` `false`; or `unsupported`, with `lost` `true`.
+
+`unsupported` counts the `objects` a `.pptx`, `.docx` or `.xlsx` shows whose content is not read: an object of another
+application without a picture of it, a chart of a kind that is not read (funnel, treemap, map and the like), any chart
+of a sheet, a damaged diagram. The commands report it on standard error. Text in shapes drawn on a sheet is not read
+either, and not counted.
 
 Hidden rows and columns of a sheet are the exception: they are written, so that a sum still stands under what it sums,
 and nothing in Markdown tells them from the others. `hidden_content()` counts them apart, as `rows`, `filtered_rows` and

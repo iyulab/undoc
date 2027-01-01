@@ -526,6 +526,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             pb.finish_and_clear();
             write_output(output.as_ref(), &markdown)?;
             report_hidden(doc.hidden_content(), include_hidden);
+            report_unread(unread_objects(&doc));
 
             if let Some(path) = &output {
                 println!(
@@ -574,6 +575,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             pb.finish_and_clear();
             write_output(output.as_ref(), &text)?;
             report_hidden(doc.hidden_content(), include_hidden);
+            report_unread(unread_objects(&doc));
 
             if let Some(path) = &output {
                 println!(
@@ -636,6 +638,9 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             }
             if let Some(hidden) = describe_written(doc.hidden_content()) {
                 println!("{}: {}", "Hidden in sheets".bold(), hidden);
+            }
+            if let Some(unread) = describe_unread(unread_objects(&doc)) {
+                println!("{}: {}", "Not read".bold(), unread);
             }
 
             if let Some(ref title) = doc.metadata.title {
@@ -835,6 +840,7 @@ fn run_convert(p: ConvertParams<'_>) -> Result<(), Box<dyn std::error::Error>> {
         // JSON has the hidden content, marked.
         if summary.md_path.is_some() || summary.txt_path.is_some() {
             report_hidden(summary.hidden, p.include_hidden);
+            report_unread(summary.unread);
         }
     }
 
@@ -851,6 +857,23 @@ fn report_hidden(hidden: HiddenContent, included: bool) {
     }
     if let Some(written) = describe_written(hidden) {
         eprintln!("Wrote what the sheet hides with the rest: {written}");
+    }
+}
+
+/// Objects the document shows and that were not read.
+fn unread_objects(doc: &undoc::Document) -> usize {
+    let shown = doc.sections.iter().filter(|s| s.visibility.is_visible());
+    shown.map(|section| section.unread_objects).sum()
+}
+
+fn describe_unread(unread: usize) -> Option<String> {
+    counted(&[(unread, "chart or other object", "charts or other objects")])
+}
+
+/// Say on standard error that the output lacks something the document shows.
+fn report_unread(unread: usize) {
+    if let Some(unread) = describe_unread(unread) {
+        eprintln!("Not read, and missing from the output: {unread}");
     }
 }
 
@@ -1082,6 +1105,7 @@ fn run_tables(
         }
     }
     report_hidden(doc.hidden_content(), include_hidden);
+    report_unread(unread_objects(&doc));
     Ok(())
 }
 

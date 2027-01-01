@@ -63,6 +63,8 @@ pub mod container;
 mod decode;
 pub mod detect;
 #[cfg(any(feature = "docx", feature = "xlsx", feature = "pptx"))]
+mod diagrams;
+#[cfg(any(feature = "docx", feature = "xlsx", feature = "pptx"))]
 mod drawing;
 pub mod error;
 // OfficeArt records: the pictures of Word and PowerPoint 97-2003 files.

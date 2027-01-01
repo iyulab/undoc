@@ -250,6 +250,15 @@ impl PptxParser {
                     (rel.id.clone(), part)
                 })
                 .collect();
+            let diagram_parts: HashMap<String, String> = slide_full_rels
+                .by_id
+                .values()
+                .filter(|rel| !rel.external && rel.rel_type.ends_with("/diagramData"))
+                .map(|rel| {
+                    let part = OoxmlContainer::resolve_path(&slide_path, &rel.target);
+                    (rel.id.clone(), part)
+                })
+                .collect();
             // Both kinds of comment part, the one of ECMA-376 and the threaded one that later
             // versions write, are named by a relationship whose type ends alike.
             let mut comment_parts: Vec<String> = slide_full_rels
@@ -279,15 +288,30 @@ impl PptxParser {
                 section.background_image = crate::drawing::background_picture(&xml)
                     .and_then(|rel_id| slide_rels.get(&rel_id))
                     .map(|target| media_name(target));
+                // A diagram's text is in a part of its own.
+                let hidden = crate::drawing::hidden_objects(&xml);
+                let mut diagrams = Vec::new();
+                let mut unread_diagrams = 0;
+                for (at, id) in crate::diagrams::diagram_refs(&xml) {
+                    let part = diagram_parts.get(&id).map(String::as_str);
+                    match crate::diagrams::read_diagram(&self.container, part) {
+                        Some(items) => diagrams.push((at, items)),
+                        None if hidden.iter().any(|&(start, end)| start < at && at <= end) => {}
+                        None => unread_diagrams += 1,
+                    }
+                }
                 let blocks = self.parse_slide_content_with_rels(
                     &xml,
                     &slide_rels,
                     &chart_parts,
+                    diagrams,
                     &inherited_bullets,
                 )?;
                 for block in blocks {
                     section.add_block(block);
                 }
+                section.unread_objects =
+                    crate::drawing::unread_objects(&xml, true) + unread_diagrams;
             }
 
             if let Some(notes_path) = notes_path {
@@ -333,6 +357,7 @@ impl PptxParser {
             xml,
             &HashMap::new(),
             &HashMap::new(),
+            Vec::new(),
             &InheritedBullets::default(),
         )
     }
@@ -343,6 +368,7 @@ impl PptxParser {
         xml: &str,
         rels: &HashMap<String, String>,
         chart_parts: &HashMap<String, String>,
+        diagrams: Vec<(u64, Vec<Paragraph>)>,
         inherited_bullets: &InheritedBullets,
     ) -> Result<Vec<Block>> {
         // Each kind of content is read on its own, with the position in the slide's XML where
@@ -365,6 +391,10 @@ impl PptxParser {
         // Charts are converted to tables for RAG-ready output.
         for (at, table) in self.parse_charts(xml, chart_parts)? {
             placed.push((at, Block::Table(table)));
+        }
+
+        for (at, items) in diagrams {
+            placed.extend(items.into_iter().map(|p| (at, Block::Paragraph(p))));
         }
 
         // Pictures (p:pic elements and picture-filled shapes).
