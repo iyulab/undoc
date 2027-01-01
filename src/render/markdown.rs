@@ -1604,7 +1604,7 @@ fn render_table_html(table: &Table, options: &RenderOptions) -> String {
             if cell.row_span > 1 {
                 attrs.push_str(&format!(" rowspan=\"{}\"", cell.row_span));
             }
-            let text = escape_html(&options.cell_text(cell));
+            let text = escape_html(&without_blank_lines(&options.cell_text(cell)));
             html.push_str(&format!("    <{}{}>{}</{}>\n", tag, attrs, text, tag));
         }
         html.push_str("  </tr>\n");
@@ -1612,6 +1612,13 @@ fn render_table_html(table: &Table, options: &RenderOptions) -> String {
 
     html.push_str("</table>");
     html
+}
+
+/// `text` without its blank lines, which would end the HTML of a table in Markdown: the rest of
+/// it would be read as Markdown again.
+fn without_blank_lines(text: &str) -> String {
+    let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+    lines.join("\n")
 }
 
 fn escape_html(text: &str) -> String {
@@ -3068,6 +3075,20 @@ mod tests {
             holder_at < nested_at,
             "nested follows its holder, got: {md}"
         );
+    }
+
+    #[test]
+    fn an_empty_paragraph_does_not_end_an_html_table() {
+        let mut cell = Cell::with_text("first");
+        cell.content.push(Paragraph::new());
+        cell.content.push(Paragraph::with_text("second"));
+        cell.col_span = 2;
+        let mut table = Table::new();
+        table.add_row(row_of(vec![Cell::with_text("a"), Cell::with_text("b")]));
+        table.add_row(row_of(vec![cell]));
+        let options = RenderOptions::new().with_table_fallback(crate::render::TableFallback::Html);
+        let md = render_table(&table, &options, &empty_resource_map());
+        assert!(md.contains(">first\nsecond</td>"), "got: {md}");
     }
 
     #[test]
