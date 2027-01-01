@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.41.0] - 2027-01-02
+
 ### Added
 
 - **The text of diagrams (SmartArt) is read**, in PPTX, DOCX and XLSX: as a list where the diagram stands, each item under the one
