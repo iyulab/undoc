@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.42.0] - 2027-01-03
+
 ### Added
 
 - **A date whose format leaves out the year, the month or the day has what the sheet shows as the cell's `displayed`**:
