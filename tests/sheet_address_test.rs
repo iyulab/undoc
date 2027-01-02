@@ -165,7 +165,15 @@ fn a_cell_says_its_column_and_an_error_says_it_is_one() {
 /// only where the two differ.
 #[test]
 fn a_cell_says_what_the_sheet_shows_where_its_text_does_not() {
-    let formats = ["0.0%", "#,##0", "0.00;[Red](0.00)", "yyyy/m/d", "General"];
+    let formats = [
+        "0.0%",
+        "#,##0",
+        "0.00;[Red](0.00)",
+        "yyyy/m/d",
+        "General",
+        "d-mmm",
+        "mmm-yy",
+    ];
     let cells = [
         (0, "0.869166666666667", "86.9166666666667%", Some("86.9%")),
         (1, "15230.5", "15,230.5", Some("15,231")),
@@ -173,6 +181,8 @@ fn a_cell_says_what_the_sheet_shows_where_its_text_does_not() {
         (2, "-2.5399999999999999E-2", "(0.0254)", Some("(0.03)")),
         (3, "46082", "2026-03-01", None),
         (4, "0.333333333333333", "0.333333333333333", None),
+        (5, "45421", "2024-05-09", Some("9-May")),
+        (6, "39326", "2007-09", Some("Sep-07")),
     ];
     let row: String = cells
         .iter()
@@ -193,7 +203,7 @@ fn a_cell_says_what_the_sheet_shows_where_its_text_does_not() {
     );
 
     let json = doc.to_json().unwrap();
-    assert_eq!(json.matches("\"displayed\"").count(), 3, "{json}");
+    assert_eq!(json.matches("\"displayed\"").count(), 5, "{json}");
 }
 
 /// A character XML cannot hold is written `_xHHHH_` in a workbook, a line end saved as CR LF with

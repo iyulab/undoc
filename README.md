@@ -863,7 +863,8 @@ any other.
 ## What a Worksheet Shows
 
 A number is written the way its cell shows it: 3500 under `#,##0` is `3,500`, 7 under `000` is `007`, 12345 under
-`#,##0" kg"` is `12,345 kg`. A date is written as `2026-03-01` and a time as `16:55`, whatever their format. Two things
+`#,##0" kg"` is `12,345 kg`. A date is written as `2026-03-01` and a time as `16:55`, whatever their format; a month that is stored
+as its first day, under a format that shows no day, is `2007-09`, and a year `2007`. Two things
 differ from the screen: digits a format would round off are kept (0.2534 under `0%` is `25.34%`), and a number under
 an exponent, a fraction or a format that shows nothing is written as stored.
 
@@ -872,9 +873,11 @@ sheet shows it, `#REF!`.
 
 Where the sheet shows a number otherwise than the text has it -- rounded, with an exponent, not at all -- the JSON has
 that as the cell's `displayed`: `25%` beside the text `25.34%`. So it is for a cell that holds text: `No. A-1` beside
-`A-1` under `"No. "@`, and an empty string under `;;;`. A cell without it shows its text, except where a file
+`A-1` under `"No. "@`, and an empty string under `;;;`. And for a date whose format leaves out the year, the month or
+the day: `9-May` beside `2024-05-09`, `Sep-07` beside `2007-09`, with the English names of months and days (a format
+that asks for those of another language has no `displayed`). A cell without it shows its text, except where a file
 does not settle what is seen: a number under `General`, which is cut to the column's width, or under a fraction, a
-date and a time, and the red that alone tells a negative number (its sign is written). A currency sign that follows the
+whole date and a time, and the red that alone tells a negative number (its sign is written). A currency sign that follows the
 reader's own settings is left out.
 
 In the JSON, a cell that shows a number has the number itself as `number`, `is_error` marks a cell that holds an error,

@@ -4,10 +4,12 @@
 //! number format (ECMA-376 Part 1, 18.8.30 and 18.8.31) tells them from any other. A date or a
 //! time is written here as what it is, in one form whatever the format's order and separators: a
 //! date as `2026-03-01`, a time of day on the 24-hour clock as `16:55`, an elapsed time as
-//! `26:30`. Any other number is written the way its format shows it ([`crate::cell_format`]).
+//! `26:30`. What a format that leaves out the year, the month or the day shows instead is told
+//! apart ([`crate::cell_date`]). Any other number is written the way its format shows it ([`crate::cell_format`]).
 
 use std::sync::OnceLock;
 
+use crate::cell_date::{DateFormat, Moment};
 use crate::cell_format::{numeric_sections, CellFormat};
 use crate::stored_number::as_stored;
 
@@ -53,7 +55,7 @@ impl CellValue {
         let text = written.unwrap_or_else(|| as_stored(stored, value));
         Self {
             number: (as_number && value.is_finite()).then_some(value),
-            displayed: format.displayed(value, &text),
+            displayed: format.displayed(value, &text, date1904),
             text,
             is_error: false,
             is_zero: value == 0.0,
@@ -74,6 +76,8 @@ impl CellValue {
 pub(crate) struct NumberFormat {
     /// What each section of the code for numbers shows one as.
     kinds: Vec<NumberKind>,
+    /// The form each of those sections gives a date, where it is known.
+    dates: Vec<DateFormat>,
     code: CellFormat,
 }
 
@@ -81,6 +85,7 @@ impl NumberFormat {
     pub(crate) fn of_code(code: &str) -> Self {
         Self {
             kinds: numeric_sections(code).map(NumberKind::of_code).collect(),
+            dates: numeric_sections(code).map(DateFormat::read).collect(),
             code: CellFormat::read(code),
         }
     }
@@ -112,10 +117,17 @@ impl NumberFormat {
             48 => "##0.0E+0",
             41 | 42 => "#,##0;(#,##0);\"-\"",
             43 | 44 => "#,##0.00;(#,##0.00);\"-\"",
+            // The others for dates have a year, a month and a day, or follow the language.
+            16 => "d-mmm",
+            17 => "mmm-yy",
             _ => "",
         };
         Self {
             kinds: vec![NumberKind::of_builtin(id)],
+            dates: match id {
+                16 | 17 => vec![DateFormat::read(code)],
+                _ => Vec::new(),
+            },
             code: CellFormat::read(code),
         }
     }
@@ -123,19 +135,38 @@ impl NumberFormat {
     /// What `value` is shown as: by the section for it, and where that is one of a date's or a
     /// time's it need not be the first.
     fn kind(&self, value: f64) -> NumberKind {
-        let section = self.code.section_for(value).unwrap_or(0);
-        let kind = self.kinds.get(section).or(self.kinds.first());
+        let kind = self.of_section(&self.kinds, value);
         kind.copied().unwrap_or(NumberKind::Number)
     }
 
+    /// Of what each section has, that of the one for `value`.
+    fn of_section<'a, T>(&self, each: &'a [T], value: f64) -> Option<&'a T> {
+        let section = self.code.section_for(value).unwrap_or(0);
+        each.get(section).or(each.first())
+    }
+
+    /// The day `value` is, and the form its section gives one.
+    fn as_date(&self, value: f64, date1904: bool) -> Option<(&DateFormat, Moment)> {
+        let format = self.of_section(&self.dates, value)?;
+        Some((format, moment(serial(value, date1904))?))
+    }
+
     /// What the sheet shows for `value` when that is not `text`, the way it is written here: the
-    /// format rounds it, writes it with an exponent, or shows nothing. A date or a time has one
-    /// form of its own here, and none of the sheet's.
-    pub(crate) fn displayed(&self, value: f64, text: &str) -> Option<String> {
-        match self.kind(value) {
-            NumberKind::Number => self.code.displayed(value).filter(|shown| shown != text),
+    /// format rounds it, writes it with an exponent, leaves out a part of a date, or shows
+    /// nothing. Any other date and a time have one form of their own here, and none of the sheet's.
+    pub(crate) fn displayed(&self, value: f64, text: &str, date1904: bool) -> Option<String> {
+        let shown = match self.kind(value) {
+            NumberKind::Number => self.code.displayed(value),
+            NumberKind::Date => {
+                let (format, moment) = self.as_date(value, date1904)?;
+                // The sheet has a 29 February 1900, and shows no year of five digits.
+                let day = serial(value, date1904) as u32;
+                let is_shown = day != NO_SUCH_DAY && moment.year <= 9999;
+                is_shown.then(|| format.displayed(&moment))?
+            }
             _ => None,
-        }
+        };
+        shown.filter(|shown| shown != text)
     }
 
     /// `value` as this format has it written, `None` where it is written as stored, and whether
@@ -144,6 +175,14 @@ impl NumberFormat {
     pub(crate) fn write(&self, value: f64, date1904: bool) -> (Option<String>, bool) {
         match self.kind(value) {
             NumberKind::Number => (self.code.write(value), true),
+            NumberKind::Date => {
+                let period = self
+                    .as_date(value, date1904)
+                    .and_then(|(format, moment)| format.as_period(&moment));
+                let written = period.or_else(|| NumberKind::Date.write(value, date1904));
+                let as_number = written.is_none();
+                (written, as_number)
+            }
             kind => {
                 let written = kind.write(value, date1904);
                 let as_number = written.is_none();
@@ -275,7 +314,7 @@ impl NumberKind {
         match self {
             Self::Number => None,
             Self::Date => {
-                let serial = if date1904 { value + 1462.0 } else { value };
+                let serial = serial(value, date1904);
                 date(serial).or_else(|| {
                     // Under a day: a time in a cell formatted for a date as well.
                     (serial > 0.0 && serial < 1.0).then(|| time_of_day(serial, false, 0))
@@ -330,19 +369,46 @@ fn clock(ticks: u64, seconds: bool, decimals: u32) -> String {
     out
 }
 
-/// A serial day number of the 1900 date system as an ISO 8601 date, with its time if it has one.
-fn date(serial: f64) -> Option<String> {
-    if serial < 1.0 {
+/// The day number of 29 February 1900, which the date system has and the calendar has not.
+const NO_SUCH_DAY: u32 = 60;
+
+/// A day number of either date system as one of that of 1900.
+fn serial(value: f64, date1904: bool) -> f64 {
+    if date1904 {
+        value + 1462.0
+    } else {
+        value
+    }
+}
+
+/// The day and the time a serial day number of the 1900 date system is, to the second.
+fn moment(serial: f64) -> Option<Moment> {
+    if serial.is_nan() || serial < 1.0 {
         return None;
     }
     let seconds = ticks(serial, 0)?;
-    let (day, time) = (seconds / SECONDS_PER_DAY, seconds % SECONDS_PER_DAY);
-    // Day 60 is 29 February 1900, which the date system has and the calendar has not.
-    let day = if day > 60 { day - 1 } else { day };
+    let (number, time) = (seconds / SECONDS_PER_DAY, seconds % SECONDS_PER_DAY);
+    let day = if number > NO_SUCH_DAY.into() {
+        number - 1
+    } else {
+        number
+    };
     let (year, month, day) = days_to_ymd(day as i64)?;
-    let date = format!("{year:04}-{month:02}-{day:02}");
-    Some(if time > 0 {
-        format!("{date}T{}", clock(time, true, 0))
+    Some(Moment {
+        year,
+        month,
+        day,
+        weekday: ((number + 6) % 7) as usize,
+        seconds: time as u32,
+    })
+}
+
+/// A serial day number of the 1900 date system as an ISO 8601 date, with its time if it has one.
+fn date(serial: f64) -> Option<String> {
+    let at = moment(serial)?;
+    let date = format!("{:04}-{:02}-{:02}", at.year, at.month, at.day);
+    Some(if at.seconds > 0 {
+        format!("{date}T{}", clock(at.seconds.into(), true, 0))
     } else {
         date
     })
@@ -442,7 +508,16 @@ mod tests {
             ("[$-409]mmmm\\ d\\,\\ yyyy;@", 1.0, "1900-01-01"),
             ("d/m/yy", 59.0, "1900-02-28"),
             ("yyyy-mm-dd", 61.0, "1900-03-01"),
-            ("mmm", 44197.0, "2021-01-01"),
+            // A month is stored as its first day, which no one wrote.
+            ("mmm", 44197.0, "2021-01"),
+            ("mmm-yy", 39326.0, "2007-09"),
+            ("yyyy\"년\" m\"월\"", 39326.0, "2007-09"),
+            ("yyyy", 44197.0, "2021"),
+            // Any other day is one.
+            ("mmm-yy", 39332.0, "2007-09-07"),
+            ("yyyy", 39326.0, "2007-09-01"),
+            ("mmm-yy", 39326.5, "2007-09-01T12:00:00"),
+            ("d-mmm", 39326.0, "2007-09-01"),
             ("aaa", 46385.0, "2026-12-29"),
             ("[$-412]aaaa;@", 46385.0, "2026-12-29"),
             ("yyyy-mm-dd(aaa)", 46385.0, "2026-12-29"),
@@ -517,8 +592,70 @@ mod tests {
 
     #[test]
     fn a_builtin_exponent_is_what_the_sheet_shows() {
-        let shown = |id, value| NumberFormat::of_builtin(id).displayed(value, "");
+        let shown = |id, value| NumberFormat::of_builtin(id).displayed(value, "", false);
         assert_eq!(shown(11, 103434343.0).as_deref(), Some("1.03E+08"));
         assert_eq!(shown(48, 12345.0).as_deref(), Some("12.3E+3"));
+    }
+
+    #[test]
+    fn a_date_without_one_of_its_parts_has_what_the_sheet_shows() {
+        let shown = |code: &str, value| {
+            let format = NumberFormat::of_code(code);
+            let text = format.write(value, false).0.unwrap_or_default();
+            format.displayed(value, &text, false)
+        };
+        for (code, value, want) in [
+            ("d-mmm", 45421.0, "9-May"),
+            ("dd\\-mmm;@", 45421.0, "09-May"),
+            ("mmm-yy", 39326.0, "Sep-07"),
+            ("[$-409]mmm\\-yy;@", 39332.0, "Sep-07"),
+            ("[$-809]mmmm\\ yyyy", 39326.0, "September 2007"),
+            ("[$-en-US]mmmmm", 39326.0, "S"),
+            ("m/d", 39332.0, "9/7"),
+            ("m/d h:mm", 39332.5625, "9/7 13:30"),
+            ("m/d h:mm AM/PM", 39332.5625, "9/7 1:30 PM"),
+            ("m/d hh:mm A/P", 39332.0, "9/7 12:00 A"),
+            ("[$-412]m\"월\" d\"일\"", 39332.0, "9월 7일"),
+            ("dddd", 46385.0, "Tuesday"),
+            ("ddd d", 46385.0, "Tue 29"),
+            ("yyyy", 39326.0, "2007"),
+            ("yy", 39326.0, "07"),
+            ("[<1]h:mm;d-mmm", 45421.0, "9-May"),
+            // The sheet's own first day is a Sunday.
+            ("ddd", 1.0, "Sun"),
+        ] {
+            assert_eq!(shown(code, value).as_deref(), Some(want), "{code} {value}");
+        }
+        for (code, value) in [
+            // All there, in a form of its own here.
+            ("d-mmm-yy", 45421.0),
+            ("yyyy-mm-dd h:mm", 45421.5),
+            // The text is what is shown.
+            ("yyyy-mm", 39326.0),
+            // Names in another language, its calendar or digits, and the reader's own form.
+            ("[$-407]d-mmm", 45421.0),
+            ("[$-412]aaaa", 45421.0),
+            ("[$-F800]dddd, mmmm dd", 45421.0),
+            ("[DBNum1]m\"月\"", 45421.0),
+            ("[$-1070000]d/m", 45421.0),
+            ("ge", 45421.0),
+            // No date, or one the calendar has not.
+            ("d-mmm", 0.5),
+            ("d-mmm", -3.0),
+            ("d-mmm", 60.0),
+            ("d-mmm", 3_000_000.0),
+        ] {
+            assert_eq!(shown(code, value), None, "{code} {value}");
+        }
+        let builtin = |id, value, date1904| {
+            let format = NumberFormat::of_builtin(id);
+            format.displayed(value, "", date1904)
+        };
+        assert_eq!(builtin(16, 45421.0, false).as_deref(), Some("9-May"));
+        assert_eq!(builtin(17, 39326.0, false).as_deref(), Some("Sep-07"));
+        assert_eq!(builtin(17, 37864.0, true).as_deref(), Some("Sep-07"));
+        for id in [14, 15, 22, 28, 57] {
+            assert_eq!(builtin(id, 45421.0, false), None, "{id}");
+        }
     }
 }

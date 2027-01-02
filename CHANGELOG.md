@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **A date whose format leaves out the year, the month or the day has what the sheet shows as the cell's `displayed`**:
+  `9-May` beside the text `2024-05-09` under `d-mmm`, `Sep-07` under `mmm-yy`. A name that a worksheet took for a date
+  (`SEPT7`) can be told from it. For XLSX and XLS; the names of months and days are the English ones, and a format that
+  asks for those of another language has none.
+
+### Changed
+
+- **A month or a year that is stored as its first day is written without that day** where the format shows none:
+  `2007-09` under `mmm-yy`, not `2007-09-01`, and `2007` under `yyyy`. Nobody wrote the first. Any other day is kept.
+
 ## [0.41.0] - 2027-01-02
 
 ### Added

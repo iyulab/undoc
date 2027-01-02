@@ -75,11 +75,13 @@ pub struct Cell {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub number: Option<f64>,
 
-    /// What the sheet shows, where that is not the cell's text: the text keeps the digits its
-    /// format rounds off, `86.9166666666667%` under a format that shows `86.9%`, and is a text the
-    /// cell holds without what the format puts around it; empty where the sheet shows nothing. `None`
-    /// also where the format does not say what is shown: `General`, whose digits follow the width
-    /// of the column, a fraction, a date or a time in its own form.
+    /// What the sheet shows, where that is not the cell's text. The text keeps the digits its
+    /// format rounds off, `86.9166666666667%` under a format that shows `86.9%`, and all of a date
+    /// whose format leaves out the year, the month or the day, `2024-05-09` under one that shows
+    /// `9-May`; and it is a text the cell holds, without what the format puts around it. Empty
+    /// where the sheet shows nothing. `None` also where the format does not say what is shown:
+    /// `General`, whose digits follow the width of the column, a fraction, a date in another
+    /// language's names. A whole date and a time are written in one form, and have none either.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub displayed: Option<String>,
 
